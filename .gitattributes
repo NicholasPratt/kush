@@ -1,0 +1,4 @@
+# Patches must keep their exact bytes, or git apply fails on Windows checkouts with core.autocrlf.
+*.patch -text
+*.sh text eol=lf
+*.bat text eol=crlf

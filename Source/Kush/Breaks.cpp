@@ -127,14 +127,23 @@ namespace Kush
         if (busy) return "Already importing";
         if (videoID(id).isEmpty()) return "Enter the 11 characters after v=";
         if (library.createDirectory().failed()) return "Cannot write to Music/Kush";
-        auto tool = [](const juce::String& name)
+        auto tool = [](juce::String name)
         {
+           #if JUCE_WINDOWS
+            name << ".exe";
+            const juce::String venvBin = "youtube/Scripts/", separator = ";";
+           #else
+            const juce::String venvBin = "youtube/bin/", separator = ":";
+           #endif
             auto dir = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
             for (int i = 0; i < 7; ++i, dir = dir.getParentDirectory())
-                if (dir.getFileName() == "build" && dir.getChildFile("youtube/bin/" + name).existsAsFile())
-                    return dir.getChildFile("youtube/bin/" + name).getFullPathName();
-            for (auto root : { "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin" })
-                if (juce::File(root).getChildFile(name).existsAsFile())
+                if (dir.getFileName() == "build" && dir.getChildFile(venvBin + name).existsAsFile())
+                    return dir.getChildFile(venvBin + name).getFullPathName();
+            // Apps opened from the Finder don't inherit the shell's PATH, so look in the usual places first.
+            auto roots = juce::StringArray { "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin" };
+            roots.addTokens(juce::SystemStats::getEnvironmentVariable("PATH", {}), separator, "\"");
+            for (auto& root : roots)
+                if (juce::File::isAbsolutePath(root) && juce::File(root).getChildFile(name).existsAsFile())
                     return juce::File(root).getChildFile(name).getFullPathName();
             return juce::String();
         };

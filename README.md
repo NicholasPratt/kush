@@ -121,9 +121,10 @@ Copy a YouTube link before opening the screen or type the video ID using the D-p
 on a drum track to open the slicer when it finishes. Public videos up to 20 minutes are supported,
 with a 150 MB download limit. Access restrictions or site changes can prevent downloads.
 
-The importer calls yt-dlp and FFmpeg. Install them on the system or use a local Python environment
-for yt-dlp with FFmpeg and Node on the system. From the project root run
-`python3 -m venv build/youtube` and `build/youtube/bin/python -m pip install -U yt-dlp yt-dlp-ejs`.
+The importer calls yt-dlp and FFmpeg, and yt-dlp needs Node for most videos. Run
+`scripts/youtube.sh` (in Git Bash on Windows) to put yt-dlp in `build/youtube`, plus FFmpeg on
+Windows. Run it again when imports stop working: YouTube changes often and yt-dlp keeps up. On macOS
+and Linux, install FFmpeg and Node on the system. Kush also finds yt-dlp and FFmpeg on your PATH.
 The local environment is for the app in this checkout's build folder.
 
 On macOS choose **Back → Pair Bluetooth MIDI** and connect in the system panel. That panel may
