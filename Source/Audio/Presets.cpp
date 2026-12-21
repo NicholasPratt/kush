@@ -1,4 +1,5 @@
 #include "Presets.h"
+#include "../Model/AppIdentity.h"
 
 namespace
 {
@@ -208,7 +209,7 @@ juce::File Presets::getRootFolder()
 {
     if (rootOverride() != juce::File())
         return rootOverride();
-    return juce::File::getSpecialLocation(juce::File::userMusicDirectory).getChildFile("Hachi Studio").getChildFile("Presets");
+    return AppIdentity::presetsRoot();
 }
 
 void Presets::setRootFolder(const juce::File& folder) { rootOverride() = folder; }

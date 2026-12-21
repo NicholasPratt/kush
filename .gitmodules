@@ -2,3 +2,7 @@
 	path = tracktion_engine
 	url = https://github.com/Tracktion/tracktion_engine.git
 	branch = develop
+[submodule "SDL"]
+	path = ThirdParty/SDL
+	url = https://github.com/libsdl-org/SDL.git
+	shallow = true

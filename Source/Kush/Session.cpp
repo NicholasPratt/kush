@@ -1,0 +1,687 @@
+#include "Session.h"
+#include "../Audio/AnalogSynth.h"
+#include "../Audio/Drive.h"
+#include "../Audio/DrumSampler.h"
+#include "../Audio/Dynamics.h"
+#include "../Audio/KeySampler.h"
+#include "../Audio/ReverbEffect.h"
+#include "../Model/AppIdentity.h"
+#include "../Model/TrackPalette.h"
+
+namespace Kush
+{
+    namespace
+    {
+        constexpr int kReverbBus = 0, kEchoBus = 1;
+        constexpr size_t kUndoSteps = 200;
+
+        void setControl(te::Plugin& plugin, const juce::String& id, float value)
+        {
+            if (auto* p = plugin.getAutomatableParameterByID(id).get())
+                p->setParameter(value, juce::sendNotification);
+            else
+                jassertfalse;   // a sound names a control its instrument doesn't have
+        }
+
+        void setChoice(EffectPlugin& plugin, const juce::String& id, const juce::String& choice)
+        {
+            for (auto& c : plugin.getControls())
+                if (c.param->paramID == id && c.choices.contains(choice))
+                    c.param->setParameter((float) c.choices.indexOf(choice), juce::sendNotification);
+        }
+
+        float normalised(te::AutomatableParameter* p) { return p->valueRange.convertTo0to1(p->getCurrentValue()); }
+        void setNormalised(te::AutomatableParameter* p, float v)
+        {
+            p->setParameter(p->valueRange.convertFrom0to1(juce::jlimit(0.0f, 1.0f, v)), juce::sendNotification);
+        }
+
+        juce::String percent(float v) { return juce::String(juce::roundToInt(v * 100.0f)) + "%"; }
+    }
+
+    Session::Session() { newSong(); }
+
+    Session::~Session() { engine.stop(); }
+
+    //==============================================================================
+    void Session::edit(const std::function<void(Groove&)>& change, bool join)
+    {
+        auto next = groove;
+        change(next);
+        if (next == groove)
+            return;
+        if (!join || past.empty())
+        {
+            past.push_back(groove);
+            if (past.size() > kUndoSteps)
+                past.erase(past.begin());
+        }
+        future.clear();
+        groove = std::move(next);
+        changed();
+        render(false);
+    }
+
+    bool Session::undo()
+    {
+        if (past.empty())
+            return false;
+        future.push_back(std::exchange(groove, past.back()));
+        past.pop_back();
+        changed();
+        render(false);
+        return true;
+    }
+
+    bool Session::redo()
+    {
+        if (future.empty())
+            return false;
+        past.push_back(std::exchange(groove, future.back()));
+        future.pop_back();
+        changed();
+        render(false);
+        return true;
+    }
+
+    //==============================================================================
+    te::TimePosition Session::timeAt(double beat)
+    {
+        return project.getEdit().tempoSequence.toTime(te::BeatPosition::fromBeats(beat));
+    }
+
+    double Session::beatNow() const
+    {
+        auto* edit = engine.getEdit();
+        auto* context = edit->getTransport().getCurrentPlaybackContext();
+        const auto time = context != nullptr && isPlaying() ? context->getPosition() : edit->getTransport().getPosition();
+        return edit->tempoSequence.toBeats(time).inBeats();
+    }
+
+    std::vector<Session::Placed> Session::layout() const
+    {
+        std::vector<Placed> places;
+        if (songMode)
+        {
+            double beat = 0;
+            for (const int s : groove.songOrder())
+            {
+                const int repeats = groove.scenes[(size_t) s].repeats;
+                places.push_back({ s, beat, repeats });
+                beat += sceneBeats(s) * repeats;
+            }
+        }
+        else
+            for (int s = 0; s < kScenes; ++s)
+                places.push_back({ s, (double) s * kSlotBeats, 1 });
+        return places;
+    }
+
+    void Session::render(bool everything)
+    {
+        for (int t = 0; t < kTracks; ++t)
+            if (appliedSounds[(size_t) t] != groove.tracks[(size_t) t].sound)
+                applySound(t);
+
+        // Every scene has a clip on every track, even with nothing in it, so writing the first
+        // note into one changes a clip's notes and not the shape of what's playing.
+        const auto next = layout();
+        const bool moved = everything || renderedSong != songMode
+            || !std::equal(next.begin(), next.end(), placed.begin(), placed.end(), [](const Placed& a, const Placed& b)
+                           { return a.scene == b.scene && a.repeats == b.repeats && juce::exactlyEqual(a.beat, b.beat); });
+        placed = next;
+        renderedSong = songMode;
+
+        for (auto& place : placed)
+        {
+            const auto& now = groove.scenes[(size_t) place.scene];
+            const auto& was = rendered.scenes[(size_t) place.scene];
+            for (int t = 0; t < kTracks; ++t)
+                if (moved || groove.swing != rendered.swing || now.steps() != was.steps()
+                    || now.patterns[(size_t) t] != was.patterns[(size_t) t])
+                    writeClip(t, place);
+        }
+        if (moved)   // clips of places that no longer exist
+            for (int t = 0; t < kTracks; ++t)
+            {
+                const auto clips = engine.getAudioTrack(t)->getClips();
+                for (int i = clips.size(); --i >= 0;)
+                {
+                    const int s = clips[i]->state.getProperty("kushScene", -1);
+                    if (std::none_of(placed.begin(), placed.end(), [s](const Placed& p) { return p.scene == s; }))
+                        clips[i]->removeFromParent();
+                }
+            }
+        rendered = groove;
+        storeGroove();
+        if (queued < 0)
+            loopCurrent();
+    }
+
+    void Session::writeClip(int trackIndex, const Placed& place)
+    {
+        auto* track = engine.getAudioTrack(trackIndex);
+        const double beats = sceneBeats(place.scene);
+        const te::TimeRange range { timeAt(place.beat), timeAt(place.beat + beats * place.repeats) };
+
+        te::MidiClip* clip = nullptr;
+        for (auto* c : track->getClips())
+            if ((int) c->state.getProperty("kushScene", -1) == place.scene)
+                clip = dynamic_cast<te::MidiClip*>(c);
+        if (clip == nullptr)
+        {
+            clip = track->insertMIDIClip("Scene " + juce::String(place.scene + 1), range, nullptr).get();
+            if (clip == nullptr)
+                return;
+            clip->state.setProperty("kushScene", place.scene, nullptr);
+        }
+        else if (clip->getPosition().time != range)
+            clip->setPosition({ range, {} });
+
+        auto& sequence = clip->getSequence();
+        sequence.clear(nullptr);
+        const auto& pattern = groove.scenes[(size_t) place.scene].patterns[(size_t) trackIndex];
+        if (pattern.notes.empty())
+            return;
+        const int sceneSteps = groove.scenes[(size_t) place.scene].steps(), total = sceneSteps * place.repeats;
+        const auto late = [this](int step) { return (step & 1) != 0 ? groove.swing / 200.0 : 0.0; };
+        for (int offset = 0; offset < total; offset += pattern.steps)
+            for (auto& n : pattern.notes)
+            {
+                const int step = offset + n.step;
+                if (step >= total)
+                    break;
+                const int sceneEnd = (step / sceneSteps + 1) * sceneSteps;
+                const int end = std::min(step + n.length, sceneEnd);
+                // Let go just before the next note, so repeated notes sound again.
+                const double start = step + late(step), length = std::max(0.25, end + (end < sceneEnd ? late(end) : 0.0) - start - 0.05);
+                sequence.addNote(n.pitch, te::BeatPosition::fromBeats(start / kStepsPerBeat),
+                                 te::BeatDuration::fromBeats(length / kStepsPerBeat), n.velocity, 0, nullptr);
+            }
+    }
+
+    void Session::storeGroove()
+    {
+        auto& state = project.getEdit().state;
+        state.removeChild(state.getChildWithName(Groove::treeType), nullptr);
+        state.appendChild(groove.toTree(), nullptr);
+    }
+
+    //==============================================================================
+    void Session::loopCurrent()
+    {
+        double from = scene * kSlotBeats, to = from + sceneBeats(scene);
+        if (songMode)
+        {
+            from = 0;
+            to = 0;
+            for (auto& p : placed)
+                to = std::max(to, p.beat + sceneBeats(p.scene) * p.repeats);
+            if (to <= 0)
+                to = 4;
+        }
+        engine.punchIn = engine.toSamples(timeAt(from));
+        engine.punchOut = engine.toSamples(timeAt(to));
+        engine.loopOn = true;
+        engine.syncNow();
+        const double now = beatNow();
+        if (!isPlaying())
+            engine.setPosition(engine.punchIn.load());
+        else if (now >= to || now < from - 0.01)   // the scene got shorter than where it's playing
+            engine.setPosition(engine.toSamples(timeAt(from + std::fmod(std::max(0.0, now - from), to - from))));
+    }
+
+    void Session::play()
+    {
+        if (isPlaying())
+            return;
+        loopCurrent();
+        engine.play();
+        wantsToPlay = true;
+    }
+
+    void Session::stop()
+    {
+        wantsToPlay = false;
+        engine.stop();
+        engine.allNotesOff();
+        if (queued >= 0)
+            scene = std::exchange(queued, -1);
+        loopCurrent();
+    }
+
+    void Session::launch(int newScene)
+    {
+        newScene = juce::jlimit(0, kScenes - 1, newScene);
+        if (!isPlaying() || songMode)
+        {
+            const bool wasPlaying = isPlaying();
+            if (wasPlaying)
+                stop();
+            scene = newScene;
+            if (songMode)
+            {
+                songMode = false;
+                render(true);
+            }
+            loopCurrent();
+            if (wasPlaying)
+                play();
+            return;
+        }
+        if (newScene == scene && queued < 0)
+            return;
+
+        // Playback runs on past the loop and the engine jumps at the bar line, on the audio thread.
+        const double now = beatNow(), start = scene * kSlotBeats, end = start + sceneBeats(scene);
+        jumpBeat = std::min(end, start + (std::floor((now - start) / 4.0) + 1.0) * 4.0);
+        queued = newScene;
+        engine.loopOn = false;
+        engine.syncNow();
+        project.getEdit().getTransport().setPosition(timeAt(newScene * kSlotBeats), timeAt(jumpBeat));
+    }
+
+    void Session::tick()
+    {
+        // The engine stops when audio or MIDI devices change (headphones, a new keyboard). Carry on.
+        if (const auto now = juce::Time::getMillisecondCounter(); isPlaying() || !wantsToPlay)
+            resumeAt = now + 300;
+        else if (now >= resumeAt)
+        {
+            resumeAt = now + 300;
+            if (queued >= 0)
+                scene = std::exchange(queued, -1);
+            play();
+        }
+        if (queued < 0)
+            return;
+        const double now = beatNow(), start = queued * kSlotBeats;
+        const bool arrived = now >= start && now < start + kSlotBeats && !(queued == scene && now >= jumpBeat - 0.25 && jumpBeat < start + kSlotBeats);
+        const bool missed = now > jumpBeat + 0.3 && now < scene * kSlotBeats + kSlotBeats && queued != scene;
+        if (!arrived && !missed && isPlaying())
+            return;
+        scene = std::exchange(queued, -1);
+        loopCurrent();   // also moves the playhead there, if the jump was missed
+    }
+
+    void Session::setSongMode(bool song)
+    {
+        if (songMode == song)
+            return;
+        const bool wasPlaying = isPlaying();
+        stop();
+        songMode = song;
+        render(true);
+        if (wasPlaying)
+            play();
+    }
+
+    double Session::getStep() const
+    {
+        if (!isPlaying())
+            return -1;
+        const double now = beatNow();
+        for (auto& p : placed)
+        {
+            const double beats = sceneBeats(p.scene);
+            if (now >= p.beat && now < p.beat + beats * p.repeats && (songMode || p.scene == scene))
+                return std::fmod(now - p.beat, beats) * kStepsPerBeat;
+        }
+        return 0;
+    }
+
+    void Session::setBpm(double bpm)
+    {
+        bpm = juce::jlimit(60.0, 200.0, bpm);
+        if (std::abs(bpm - getBpm()) < 1.0e-6)
+            return;
+        engine.bpm = bpm;
+        engine.syncNow();
+        changed();
+        render(true);
+    }
+
+    //==============================================================================
+    void Session::noteOn(int track, int pitch, int velocity)
+    {
+        engine.getAudioTrack(track)->injectLiveMidiMessage(juce::MidiMessage::noteOn(1, pitch, (juce::uint8) velocity), {});
+    }
+
+    void Session::noteOff(int track, int pitch)
+    {
+        engine.getAudioTrack(track)->injectLiveMidiMessage(juce::MidiMessage::noteOff(1, pitch), {});
+    }
+
+    void Session::setSound(int track, const Sound& sound)
+    {
+        edit([&](Groove& g) { g.tracks[(size_t) track] = { sound.name, sound.drums }; });
+    }
+
+    void Session::applySound(int track)
+    {
+        auto& wanted = groove.tracks[(size_t) track];
+        const auto* sound = findSound(wanted.sound);
+        if (sound == nullptr)   // from a newer Kush
+            sound = findSound(wanted.drums ? "Warehouse Kit" : "Acid Drip");
+
+        auto* plugin = dynamic_cast<EffectPlugin*>(engine.getInstrument(track));
+        if (plugin == nullptr || plugin->getPluginType() != sound->instrument)
+        {
+            juce::String error;
+            plugin = dynamic_cast<EffectPlugin*>(engine.setInstrument(track, sound->instrument, error));
+            if (plugin == nullptr)
+                return;
+        }
+        if (auto* drums = dynamic_cast<DrumSampler*>(plugin))
+            if (const auto kit = sound->acoustic ? DrumSampler::FactoryKit::acoustic : DrumSampler::FactoryKit::electronic; drums->getFactoryKit() != kit)
+                drums->loadFactoryKit(kit);
+        for (auto& c : plugin->getControls())
+            c.param->setParameter(c.value->getDefault(), juce::sendNotification);
+        for (auto& [id, value] : sound->controls)
+            setControl(*plugin, id, value);
+        appliedSounds[(size_t) track] = wanted.sound;
+    }
+
+    EffectPlugin* Session::insert(int track, const char* type) const
+    {
+        for (auto* p : engine.getInserts(track))
+            if (p->getPluginType() == type)
+                return dynamic_cast<EffectPlugin*>(p);
+        return nullptr;
+    }
+
+    EffectPlugin* Session::ensureInsert(int track, const char* type)
+    {
+        if (auto* existing = insert(track, type))
+            return existing;
+        juce::String error;
+        auto* added = dynamic_cast<EffectPlugin*>(engine.addEffect(track, type, error));
+        jassert(added != nullptr);
+        return added;
+    }
+
+    std::vector<Session::Macro> Session::getMacros(int track, int drumRow)
+    {
+        std::vector<Macro> macros;
+        auto* plugin = engine.getInstrument(track);
+        const auto add = [&](const char* name, te::AutomatableParameter* p)
+        {
+            macros.push_back({ name, [p] { return normalised(p); },
+                               [this, p](float v) { setNormalised(p, v); changed(); },
+                               [p] { return p->getCurrentValueAsStringWithLabel(); } });
+        };
+        if (auto* synth = dynamic_cast<AnalogSynth*>(plugin))
+        {
+            add("Cutoff", synth->cutoff);
+            add("Resonance", synth->resonance);
+            add("Envelope", synth->envAmount);
+            add("Attack", synth->attack);
+            add("Decay", synth->decay);
+            add("Sustain", synth->sustain);
+            add("Release", synth->release);
+            add("Glide", synth->glide);
+        }
+        else if (auto* drums = dynamic_cast<DrumSampler*>(plugin))
+        {
+            auto& pad = drums->pads[(size_t) juce::jlimit(0, kDrumRows - 1, drumRow)];
+            add("Pitch", pad.tune);
+            add("Decay", pad.decay);
+            add("Tone", pad.tone);
+            add("Level", pad.level);
+            add("Pan", pad.pan);
+        }
+        else if (auto* keys = dynamic_cast<KeySampler*>(plugin))
+        {
+            add("Tone", keys->tone);
+            add("Attack", keys->attack);
+            add("Decay", keys->decay);
+            add("Sustain", keys->sustain);
+            add("Release", keys->release);
+        }
+
+        // Effects that do nothing at zero are switched off there, so they cost nothing.
+        const auto amount = [&](const char* name, const char* type, std::function<void(EffectPlugin&, float)> apply)
+        {
+            const auto get = [this, track, type = type]
+            {
+                auto* fx = insert(track, type);
+                return fx != nullptr && fx->isEnabled() ? (float) fx->state.getProperty("kushAmount", 0.0f) : 0.0f;
+            };
+            macros.push_back({ name, get, [this, track, type, apply](float v)
+            {
+                v = juce::jlimit(0.0f, 1.0f, v);
+                if (v < 0.005f && insert(track, type) == nullptr)
+                    return;
+                auto* fx = ensureInsert(track, type);
+                if (fx == nullptr)
+                    return;
+                fx->state.setProperty("kushAmount", v, nullptr);
+                apply(*fx, v);
+                fx->setEnabled(v >= 0.005f);
+                changed();
+            }, [get] { return percent(get()); } });
+        };
+        amount("Dirt", DriveEffect::xmlTypeName, [](EffectPlugin& fx, float v)
+        {
+            setChoice(fx, "model", "Tube");
+            setChoice(fx, "cab", "Off");
+            setControl(fx, "drive", 6.0f + 30.0f * v);
+            setControl(fx, "level", -4.0f - 14.0f * v);
+            setControl(fx, "mix", juce::jmin(1.0f, v * 2.0f));
+        });
+        if (track != 0)
+            amount("Duck", CompressorEffect::xmlTypeName, [this](EffectPlugin& fx, float v)
+            {
+                // The kick's track pushes this one down: the pump.
+                auto& comp = static_cast<CompressorEffect&>(fx);
+                if (comp.getKeySource() != engine.getAudioTrack(0))
+                    comp.setKeySource(engine.getAudioTrack(0));
+                setControl(fx, "threshold", -34.0f);
+                setControl(fx, "ratio", 8.0f);
+                setControl(fx, "attack", 1.0f);
+                setControl(fx, "release", 180.0f);
+                setControl(fx, "keyFilter", 20.0f);
+                setControl(fx, "mix", v);
+            });
+
+        const auto send = [&](const char* name, int bus)
+        {
+            auto* level = &engine.getTrack(track).sendLevels[(size_t) bus];
+            macros.push_back({ name, [level] { return level->load(); },
+                               [this, level](float v) { level->store(juce::jlimit(0.0f, 1.0f, v)); changed(); },
+                               [level] { return percent(level->load()); } });
+        };
+        send("Echo", kEchoBus);
+        send("Reverb", kReverbBus);
+        return macros;
+    }
+
+    void Session::sweepFilter(int track, float cutoff, float resonance)
+    {
+        if (juce::exactlyEqual(cutoff, 0.0f) && juce::exactlyEqual(resonance, 0.0f))
+            return;
+        if (auto* synth = dynamic_cast<AnalogSynth*>(engine.getInstrument(track)))
+        {
+            setNormalised(synth->cutoff, normalised(synth->cutoff) + cutoff);
+            setNormalised(synth->resonance, normalised(synth->resonance) + resonance);
+        }
+        else
+        {
+            // Other instruments have no filter of their own: use the channel's high and low cuts.
+            const auto sweep = [](std::atomic<float>& hz, float by) { hz = juce::jlimit(20.0f, 20000.0f, hz.load() * std::exp2(by * 10.0f)); };
+            sweep(mixer(track).highCut, cutoff);
+            sweep(mixer(track).lowCut, resonance);
+            mixer(track).highCut = juce::jmax(80.0f, mixer(track).highCut.load());
+            mixer(track).lowCut = juce::jmin(4000.0f, mixer(track).lowCut.load());
+        }
+        changed();
+    }
+
+    void Session::setVolume(int track, float db)
+    {
+        mixer(track).volumeDb = juce::jlimit(-60.0f, 6.0f, db);
+        changed();
+    }
+
+    void Session::toggleMute(int track) { mixer(track).mute = !mixer(track).mute.load(); changed(); }
+    void Session::toggleSolo(int track) { mixer(track).solo = !mixer(track).solo.load(); changed(); }
+
+    //==============================================================================
+    void Session::setUpTracks()
+    {
+        static const std::array<const char*, kTracks> names { "Drums", "Perc", "Bass", "Sub", "Stab", "Lead", "Pad", "Keys" };
+        for (int t = 0; t < kTracks; ++t)
+        {
+            engine.setTrackMidi(t, true);
+            mixer(t).name = names[(size_t) t];
+            mixer(t).colour = kTrackPalette[(size_t) t];
+            mixer(t).monitor = (int) MonitorMode::Off;
+            appliedSounds[(size_t) t].clear();
+        }
+        constexpr float levels[kTracks] { -3, -9, -8, -8, -11, -13, -15, -11 };
+        constexpr float reverbs[kTracks] { 0, 0.15f, 0, 0, 0.3f, 0.25f, 0.4f, 0.25f };
+        constexpr float echoes[kTracks] { 0, 0, 0, 0, 0.35f, 0.25f, 0, 0.15f };
+        for (int t = 0; t < kTracks; ++t)
+        {
+            mixer(t).volumeDb = levels[t];
+            mixer(t).sendLevels[(size_t) kReverbBus] = reverbs[t];
+            mixer(t).sendLevels[(size_t) kEchoBus] = echoes[t];
+        }
+
+        engine.setBusReverbEnabled(false);   // Hachi's spring; this is a bigger room
+        const auto busFor = [](int bus) { return AudioEngine::kFirstStereoBus + bus; };
+        if (auto* reverb = ensureInsert(busFor(kReverbBus), ReverbEffect::xmlTypeName))
+        {
+            setControl(*reverb, "decay", 3.5f);
+            setControl(*reverb, "size", 200.0f);
+            setControl(*reverb, "lowCut", 250.0f);
+            setControl(*reverb, "mix", 1.0f);
+        }
+        if (auto* echo = ensureInsert(busFor(kEchoBus), DelayEffect::xmlTypeName))
+        {
+            setChoice(*echo, "division", "1/8 D");
+            setControl(*echo, "feedback", 0.55f);
+            setControl(*echo, "lowCut", 300.0f);
+            setControl(*echo, "highCut", 4000.0f);
+            setControl(*echo, "pingPong", 1.0f);
+            setControl(*echo, "mix", 1.0f);
+        }
+        if (auto* limiter = ensureInsert(AudioEngine::kMasterBus, LimiterEffect::xmlTypeName))
+            setControl(*limiter, "ceiling", -1.0f);
+    }
+
+    void Session::newSong()
+    {
+        wantsToPlay = false;
+        engine.stop();
+        project.newProject();
+        past.clear();
+        future.clear();
+        scene = 0;
+        queued = -1;
+        songMode = false;
+        placed.clear();
+        engine.countInOn = false;
+        engine.bpm = 130.0;
+        engine.syncNow();
+        setUpTracks();
+        groove = starterGroove();
+        do
+            songName = Kush::songName(random);
+        while (AppIdentity::songsRoot().getChildFile(songName).exists());
+        render(true);
+        for (int t = 2; t < kTracks; ++t)
+            for (auto& m : getMacros(t, 0))
+                if (m.name == "Duck")
+                    m.set(t == 3 || t == 6 ? 0.9f : 0.6f);
+        engine.syncNow();
+        project.getEdit().getUndoManager().clearUndoHistory();
+        touched = false;
+    }
+
+    bool Session::open(const juce::File& folder, juce::String& error)
+    {
+        const auto file = folder.getChildFile(Project::kProjectFileName);
+        const auto xml = juce::XmlDocument::parse(file);
+        if (xml == nullptr || xml->getChildByName(Groove::treeType) == nullptr)
+        {
+            error = folder.getFileName() + " isn't a Kush song.";
+            return false;
+        }
+        wantsToPlay = false;
+        engine.stop();
+        if (!project.load(folder, error))
+            return false;
+        past.clear();
+        future.clear();
+        scene = 0;
+        queued = -1;
+        songMode = false;
+        placed.clear();
+        groove = Groove::fromTree(project.getEdit().state.getChildWithName(Groove::treeType));
+        songName = folder.getFileName();
+        for (int t = 0; t < kTracks; ++t)   // the instruments come back with the Edit, tweaks and all
+            appliedSounds[(size_t) t] = engine.getInstrument(t) != nullptr ? groove.tracks[(size_t) t].sound : juce::String();
+        render(true);
+        touched = false;
+        return true;
+    }
+
+    bool Session::save(juce::String& error)
+    {
+        engine.syncNow();
+        storeGroove();
+        const bool saved = project.isUntitled() ? project.saveAs(AppIdentity::songsRoot().getChildFile(songName), error)
+                                                : project.save(error);
+        if (saved)
+            touched = false;
+        return saved;
+    }
+
+    std::vector<juce::File> Session::listSongs()
+    {
+        std::vector<juce::File> songs;
+        for (auto& folder : AppIdentity::songsRoot().findChildFiles(juce::File::findDirectories | juce::File::ignoreHiddenFiles, false))
+            if (folder.getChildFile(Project::kProjectFileName).existsAsFile())
+                songs.push_back(folder);
+        std::sort(songs.begin(), songs.end(), [](const juce::File& a, const juce::File& b)
+        {
+            const auto saved = [](const juce::File& f) { return f.getChildFile(Project::kProjectFileName).getLastModificationTime(); };
+            return saved(a) > saved(b);
+        });
+        return songs;
+    }
+
+    juce::File Session::exportsFolder()
+    {
+        return AppIdentity::testing() ? AppIdentity::testRoot().getChildFile("Exports")
+                                      : juce::File::getSpecialLocation(juce::File::userMusicDirectory).getChildFile("Kush");
+    }
+
+    bool Session::exportSong(const juce::File& file, juce::String& error)
+    {
+        if (groove.songOrder().empty())
+        {
+            error = "There's nothing to export yet.";
+            return false;
+        }
+        const bool wasSong = songMode;
+        stop();
+        setSongMode(true);
+        project.handleSampleRateChange();   // re-reads the clips now: the export asks it how long the song is
+        file.getParentDirectory().createDirectory();
+        const bool exported = project.exportMix(file, error);
+        setSongMode(wasSong);
+        return exported;
+    }
+
+    juce::String Session::getSetting(const juce::String& name, const juce::String& fallback) const
+    {
+        return const_cast<AudioEngine&>(engine).getTracktion().getPropertyStorage().getPropertiesFile().getValue(name, fallback);
+    }
+
+    void Session::setSetting(const juce::String& name, const juce::String& value)
+    {
+        engine.getTracktion().getPropertyStorage().getPropertiesFile().setValue(name, value);
+    }
+}

@@ -1,0 +1,126 @@
+#pragma once
+
+#include "Groove.h"
+#include "Sounds.h"
+#include "../Project/Project.h"
+
+namespace Kush
+{
+    /**
+        The groovebox: the open song's Groove, and the engine playing it.
+
+        The Groove is the source of truth. It's written into the Tracktion Edit as MIDI clips in
+        one of two layouts. In a jam each scene has its own fixed slot on the timeline, and the
+        engine loops one slot, so editing one scene never moves another. For the song, scenes
+        are laid end to end with their repeats, which is also what gets exported.
+    */
+    class Session
+    {
+    public:
+        Session();
+        ~Session();
+
+        const Groove& getGroove() const { return groove; }
+        /** Changes the groove as one undo step, or as part of the last one if `join`. */
+        void edit(const std::function<void(Groove&)>&, bool join = false);
+        bool undo();
+        bool redo();
+        bool canUndo() const { return !past.empty(); }
+
+        // Transport
+        bool isPlaying() const { return engine.getState() != AudioEngine::State::Stopped; }
+        void play();
+        void stop();
+        void togglePlay() { isPlaying() ? stop() : play(); }
+        /** The scene being played or edited. */
+        int getScene() const { return scene; }
+        /** Goes to a scene. While playing, it comes in at the next bar. */
+        void launch(int newScene);
+        int getQueuedScene() const { return queued; }
+        bool isSongMode() const { return songMode; }
+        void setSongMode(bool);
+        /** Where playback is in its scene, in steps (with a fraction), or -1 when stopped. */
+        double getStep() const;
+        /** Keeps scene changes on time. Call it often. */
+        void tick();
+
+        double getBpm() const { return engine.bpm.load(); }
+        void setBpm(double);
+
+        // Playing live
+        void noteOn(int track, int pitch, int velocity);
+        void noteOff(int track, int pitch);
+
+        // Sound and mix
+        void setSound(int track, const Sound&);
+        /** One control on the Sound page, 0 to 1. */
+        struct Macro
+        {
+            juce::String name;
+            std::function<float()> get;
+            std::function<void(float)> set;
+            std::function<juce::String()> text;
+        };
+        /** What can be shaped on a track. `drumRow` picks the pad on a drum track. */
+        std::vector<Macro> getMacros(int track, int drumRow);
+        /** The right stick: opens or closes the track's filter, and adds bite. Amounts are -1 to 1. */
+        void sweepFilter(int track, float cutoff, float resonance);
+        TrackParams& mixer(int track) { return engine.getTrack(track); }
+        void setVolume(int track, float db);
+        void toggleMute(int track);
+        void toggleSolo(int track);
+
+        // Songs save themselves: a new one gets a name and a folder when it's first changed.
+        void newSong();
+        bool open(const juce::File& folder, juce::String& error);
+        bool save(juce::String& error);
+        bool needsSaving() const { return touched; }
+        juce::String getName() const { return songName; }
+        static std::vector<juce::File> listSongs();   // most recent first
+        /** Renders the song (the scenes in order, with repeats) to a WAV. */
+        bool exportSong(const juce::File&, juce::String& error);
+        static juce::File exportsFolder();
+
+        juce::String getSetting(const juce::String& name, const juce::String& fallback) const;
+        void setSetting(const juce::String& name, const juce::String& value);
+
+        AudioEngine& getEngine() { return engine; }
+        Project& getProject() { return project; }
+
+        /** Beats between the starts of scene slots in a jam: the longest scene and a bar's gap. */
+        static constexpr int kSlotBeats = kMaxSteps / kStepsPerBeat + 4;
+
+    private:
+        struct Placed { int scene; double beat; int repeats; };   // where scenes are on the timeline now
+        std::vector<Placed> layout() const;
+        void render(bool everything);
+        void writeClip(int track, const Placed&);
+        void loopCurrent();
+        void setUpTracks();
+        void applySound(int track);
+        void changed() { touched = true; }
+        void storeGroove();
+        te::TimePosition timeAt(double beat);
+        double beatNow() const;
+        double sceneBeats(int s) const { return groove.scenes[(size_t) s].steps() / (double) kStepsPerBeat; }
+        EffectPlugin* insert(int track, const char* type) const;
+        EffectPlugin* ensureInsert(int track, const char* type);
+
+        AudioEngine engine;
+        Project project { engine };
+        Groove groove, rendered;
+        std::vector<Placed> placed;
+        bool renderedSong = false;
+        std::vector<Groove> past, future;
+        int scene = 0, queued = -1;
+        double jumpBeat = 0;
+        bool wantsToPlay = false;       // until stop(): playback resumes if something else stops it
+        juce::uint32 resumeAt = 0;
+        bool songMode = false, touched = false;
+        juce::String songName;
+        juce::Random random;
+        std::array<juce::String, kTracks> appliedSounds;
+
+        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Session)
+    };
+}

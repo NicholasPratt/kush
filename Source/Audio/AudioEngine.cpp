@@ -2,6 +2,7 @@
 #include "PluginModulation.h"
 #include "AudioEngine.h"
 #include "../Model/TrackPalette.h"
+#include "../Model/AppIdentity.h"
 #include "RecordingThumbnail.h"
 #include "Effects.h"
 #include "Dynamics.h"
@@ -187,6 +188,7 @@ namespace
 
         // A plugin that crashes while being scanned takes down a helper process, not Hachi Studio.
         bool canScanPluginsOutOfProcess() override { return true; }
+        bool shouldOpenAudioInputByDefault() override { return AppIdentity::opensAudioInputs; }
         // A muted track that keys a compressor or gate keeps running, but mustn't be heard through the buses.
         bool shouldProcessAuxSendWhenTrackIsMuted(te::AuxSendPlugin&) override { return false; }
         // On the USB drive the audio device list is swapped for a shorter one before the
@@ -298,9 +300,9 @@ namespace
 namespace
 {
    #if JUCE_UNIT_TESTS
-    constexpr const char* kSettingsName = "Hachi Studio Tests";   // not the user's settings
+    juce::String settingsName() { return "Hachi Studio Tests"; }   // not the user's settings
    #else
-    constexpr const char* kSettingsName = "Hachi Studio";
+    juce::String settingsName() { return AppIdentity::settingsName(); }
    #endif
 
     /** With no UI (tests), Tracktion's long tasks (rendering) just run to the end. */
@@ -314,7 +316,7 @@ namespace
 }
 
 AudioEngine::AudioEngine(std::unique_ptr<te::UIBehaviour> ui)
-    : engine(kSettingsName, ui != nullptr ? std::move(ui) : std::make_unique<HeadlessBehaviour>(),
+    : engine(settingsName(), ui != nullptr ? std::move(ui) : std::make_unique<HeadlessBehaviour>(),
              std::make_unique<EngineBehaviour>())
 {
     // Tracktion spreads the mix over worker threads. Joining them to the audio device's

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(HachiStudio VERSION 1.0.1)
+project(Kush VERSION 0.1.0)
 
 # Audio code needs the optimiser: a Debug build runs the DSP many times slower. Builds made
 # without saying which kind are Release; use -DCMAKE_BUILD_TYPE=Debug to debug.
@@ -37,26 +37,20 @@ else()
     message(STATUS "LAME not found. This build will offer WAV export only.")
 endif()
 
-# ---------------------------------------------------------------------------
-# App
-# ---------------------------------------------------------------------------
-juce_add_gui_app(HachiStudio
-    PRODUCT_NAME "Hachi Studio"
-    COMPANY_NAME "Hachi Studio"
-    BUNDLE_ID "com.hachistudio.app"
-    VERSION ${PROJECT_VERSION}
-    ICON_BIG   "${CMAKE_CURRENT_SOURCE_DIR}/Assets/hachi-studio.iconset/icon_512x512@2x.png"
-    ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/Assets/hachi-studio.iconset/icon_32x32.png"
-    MICROPHONE_PERMISSION_ENABLED TRUE
-    MICROPHONE_PERMISSION_TEXT "Hachi Studio needs microphone access to record audio."
-    BLUETOOTH_PERMISSION_ENABLED TRUE
-    BLUETOOTH_PERMISSION_TEXT "Hachi Studio uses Bluetooth to connect to MIDI devices.")
+# SDL3 reads the game controllers (and rumbles them). Only that part of it is built.
+set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+set(SDL_STATIC ON CACHE BOOL "" FORCE)
+set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
+foreach(part AUDIO VIDEO GPU RENDER CAMERA DIALOG TRAY POWER)
+    set(SDL_${part} OFF CACHE BOOL "" FORCE)
+endforeach()
+set(SDL_UNIX_CONSOLE_BUILD ON CACHE BOOL "" FORCE)   # no X11 or Wayland: JUCE owns the window
+add_subdirectory(ThirdParty/SDL EXCLUDE_FROM_ALL)
 
-file(GLOB_RECURSE APP_SOURCES CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/Source/*.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Source/*.h)
-target_sources(HachiStudio PRIVATE ${APP_SOURCES})
-
+# ---------------------------------------------------------------------------
+# Sounds built into the app
+# ---------------------------------------------------------------------------
 file(GLOB NAVE_CABINET_IRS CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/nave-cabinet-irs/modelled_*.wav)
 juce_add_binary_data(NaveCabinetIRs
@@ -124,39 +118,55 @@ function(configure_hachi_target target)
     endif()
 endfunction()
 
-configure_hachi_target(HachiStudio)
-target_compile_definitions(HachiStudio PRIVATE
-    JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:HachiStudio,JUCE_PRODUCT_NAME>"
-    JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:HachiStudio,JUCE_VERSION>")
-# Link-time optimisation for Release. Clang gets ThinLTO: JUCE's flags ask for full LTO, which
-# optimises the whole app (JUCE and Tracktion included) as one module and can take tens of GB of RAM.
-if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    target_compile_options(HachiStudio PRIVATE $<$<CONFIG:Release>:-flto=thin>)
-    target_link_options(HachiStudio PRIVATE $<$<CONFIG:Release>:-flto=thin>)
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
-        target_link_options(HachiStudio PRIVATE $<$<CONFIG:Release>:-Wl,-weak_reference_mismatches,weak>)
-    endif()
-else()
-    target_link_libraries(HachiStudio PRIVATE juce::juce_recommended_lto_flags)
+# ---------------------------------------------------------------------------
+# kush_core: Hachi's engine and the groovebox, compiled once for the app and its tests.
+# ---------------------------------------------------------------------------
+file(GLOB KUSH_CORE_SOURCES CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Audio/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Model/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Project/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Kush/*.cpp)
+list(REMOVE_ITEM KUSH_CORE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/Source/Kush/Main.cpp)
+add_library(kush_core STATIC ${KUSH_CORE_SOURCES})
+configure_hachi_target(kush_core)
+target_link_libraries(kush_core PRIVATE SDL3::SDL3-static)
+target_compile_definitions(kush_core PRIVATE KUSH=1)
+# JUCE modules are source: compile them here only, and hand on what including them needs.
+target_compile_definitions(kush_core INTERFACE $<TARGET_PROPERTY:kush_core,COMPILE_DEFINITIONS>)
+target_include_directories(kush_core INTERFACE $<TARGET_PROPERTY:kush_core,INCLUDE_DIRECTORIES>)
+if(APPLE)
+    target_compile_options(kush_core INTERFACE -fno-aligned-allocation)
 endif()
 
-# macOS only shows the microphone prompt (and only delivers real input) to a signed app.
-# JUCE builds AppIcon.icns from the PNGs above; replace it with the hand-made .icns (every size
-# drawn properly), then sign ad hoc, since Intel toolchains don't sign automatically.
+juce_add_gui_app(Kush
+    PRODUCT_NAME "Kush"
+    COMPANY_NAME "Kush"
+    BUNDLE_ID "com.kushgroovebox.app"
+    VERSION ${PROJECT_VERSION}
+    BLUETOOTH_PERMISSION_ENABLED TRUE
+    BLUETOOTH_PERMISSION_TEXT "Kush uses Bluetooth to talk to wireless game controllers.")
+target_sources(Kush PRIVATE Source/Kush/Main.cpp)
+target_link_libraries(Kush PRIVATE kush_core)
+target_compile_definitions(Kush PRIVATE
+    JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:Kush,JUCE_PRODUCT_NAME>"
+    JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:Kush,JUCE_VERSION>")
 if(APPLE)
-    add_custom_command(TARGET HachiStudio POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/Assets/hachi-studio.icns"
-                "$<TARGET_BUNDLE_CONTENT_DIR:HachiStudio>/Resources/AppIcon.icns"
-        COMMAND codesign --force --deep --sign - --identifier com.hachistudio.app
-                "$<TARGET_BUNDLE_DIR:HachiStudio>"
-        COMMENT "Ad-hoc signing Hachi Studio.app")
+    add_custom_command(TARGET Kush POST_BUILD
+        COMMAND codesign --force --deep --sign - --identifier com.kushgroovebox.app "$<TARGET_BUNDLE_DIR:Kush>"
+        COMMENT "Ad-hoc signing Kush.app")
 endif()
+
+#   cmake --build build --target KushTests && ./build/KushTests_artefacts/Release/KushTests
+juce_add_console_app(KushTests PRODUCT_NAME "KushTests")
+target_sources(KushTests PRIVATE Tests/KushTests.cpp)
+target_link_libraries(KushTests PRIVATE kush_core)
 
 # ---------------------------------------------------------------------------
-# Tests: the arrangement model, and Project/AudioEngine against a real Tracktion Edit.
+# Tests of the engine Kush shares with Hachi Studio (built only when asked for): the arrangement model, and Project/AudioEngine against a real Tracktion Edit.
 #   cmake --build build --target HachiStudioTests && ./build/HachiStudioTests_artefacts/Debug/HachiStudioTests
 # ---------------------------------------------------------------------------
 juce_add_console_app(HachiStudioTests PRODUCT_NAME "HachiStudioTests")
+set_target_properties(HachiStudioTests PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
 target_sources(HachiStudioTests PRIVATE
     Tests/TestMain.cpp

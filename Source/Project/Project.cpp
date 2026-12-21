@@ -2,6 +2,7 @@
 #include "../Audio/NoteDetect.h"
 #include "DrumClip.h"
 #include "LegacyNames.h"
+#include "../Model/AppIdentity.h"
 #include "../Audio/DrumSampler.h"
 #include "../Audio/Effects.h"
 #include "../Audio/Mp3Encoder.h"
@@ -20,7 +21,7 @@ namespace
         static const auto root = juce::File::createTempFile("hachi-test-projects");
         return root;
        #else
-        return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Hachi Studio Projects");
+        return AppIdentity::songsRoot();
        #endif
     }
 
