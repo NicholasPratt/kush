@@ -22,7 +22,7 @@ namespace Kush
 
         const Groove& getGroove() const { return groove; }
         /** Changes the groove as one undo step, or as part of the last one if `join`. */
-        void edit(const std::function<void(Groove&)>&, bool join = false);
+        void edit(const std::function<void(Groove&)>&, bool join = false, std::optional<double> bpm = {});
         bool undo();
         bool redo();
         bool canUndo() const { return !past.empty(); }
@@ -78,6 +78,8 @@ namespace Kush
         void newSong();
         bool open(const juce::File& folder, juce::String& error);
         bool save(juce::String& error);
+        bool checkpoint(juce::String& error);
+        juce::String reopenLastSong();
         bool needsSaving() const { return touched; }
         juce::String getName() const { return songName; }
         static std::vector<juce::File> listSongs();   // most recent first
@@ -104,6 +106,8 @@ namespace Kush
         void applySound(int track);
         void changed() { touched = true; }
         void storeGroove();
+        void rememberSong();
+        bool loadSong(const juce::File& file, bool recovery, juce::String& error);
         te::TimePosition timeAt(double beat);
         double beatNow() const;
         std::optional<Scene> audition;
@@ -117,7 +121,14 @@ namespace Kush
         Groove groove, rendered;
         std::vector<Placed> placed;
         bool renderedSong = false;
-        std::vector<Groove> past, future;
+        struct HistoryEntry
+        {
+            Groove song;
+            std::optional<double> bpm;
+        };
+        std::vector<HistoryEntry> past, future;
+        bool restore(std::vector<HistoryEntry>& from, std::vector<HistoryEntry>& to);
+        void applyEdit(Groove, std::optional<double> bpm);
         int scene = 0, queued = -1;
         double jumpBeat = 0;
         bool wantsToPlay = false;       // until stop(): playback resumes if something else stops it

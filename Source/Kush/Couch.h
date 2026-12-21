@@ -33,6 +33,8 @@ namespace Kush
         int sceneCursor() const { return sceneColumn; }
         bool onSceneHeader() const { return header; }
         // Steps page
+        int playbackPitch(int pitch) const;
+        juce::String partOctaveLabel() const;
         int cursorStep() const { return step; }
         int cursorPitch() const { return isDrums() ? kFirstDrumNote + drumRow : pitches[(size_t) currentTrack]; }
         // Jam page: eight pads, on the D-pad and the face buttons
@@ -60,7 +62,7 @@ namespace Kush
         struct MenuItem { juce::String name, value; std::function<void(int)> change; std::function<void()> choose; };
         std::vector<MenuItem> menuItems();
         int menuRow() const { return menuCursor; }
-        juce::String menuTitle() const { return typing ? "YouTube   /   Enter video ID" : slicing ? "Break slicer" : choosingSong ? "Open a song" : "Menu"; }
+        juce::String menuTitle() const { return sceneMenu ? "Scene " + juce::String(sceneColumn + 1) : typing ? "YouTube   /   Enter video ID" : slicing ? "Break slicer" : choosingSong ? "Open a song" : "Menu"; }
 
         struct Hint { Button button; juce::String text; };
         std::vector<Hint> hints() const;
@@ -87,6 +89,7 @@ namespace Kush
         void changeSection(int by);
         /** Start plays the scenes in order, or loops the one that's chosen. */
         void playSong(bool);
+        void transposePart(int by);
         void resizePattern(int by);
         void press(Button);
         void release(Button);
@@ -138,6 +141,8 @@ namespace Kush
         double clearHeld = 0;
 
         std::array<int, 128> midiHeld;
+        std::array<int, 128> midiOutput {};
+        std::array<int, 8> jamOutput {};
         void recordNote(int pitch, int velocity);
         struct Take { int track, pitch, step, scene, velocity; double held = 0; bool released = false; };
         std::vector<Take> takes;
@@ -150,12 +155,15 @@ namespace Kush
         bool typing = false, slicing = false;
         void chop();
         void previewBreak(bool);
+        bool sceneMenu = false;
+        int tappedHeader = -1;
+        double tapTime = 0;
         bool menuOpen = false, choosingSong = false;
         int themeIndex = 0;
         int menuCursor = 0;
         std::vector<juce::File> songs;
         juce::String messageText;
-        double messageLeft = 0, unsavedFor = 0;
+        double messageLeft = 0, unsavedFor = 0, checkpointIn = 5;
         int exportIn = 0, lastRumbleStep = -1;
         bool rumbleOn = true;
     };

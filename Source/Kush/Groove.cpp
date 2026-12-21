@@ -108,15 +108,20 @@ namespace Kush
         for (auto& s : scenes)
         {
             juce::ValueTree scene("KUSHSCENE", { { "repeats", s.repeats }, { "section", (int) s.section } });
+            if (s.key)
+            {
+                scene.setProperty("keyRoot", s.key->root, nullptr);
+                scene.setProperty("keyScale", s.key->scale, nullptr);
+            }
             for (int t = 0; t < kTracks; ++t)
             {
                 auto& p = s.patterns[(size_t) t];
-                if (p == Pattern())
+                if (p == Pattern() && s.octaves[(size_t) t] == 0)
                     continue;
                 juce::StringArray notes;
                 for (auto& n : p.notes)
                     notes.add(juce::String(n.step) + ":" + juce::String(n.length) + ":" + juce::String(n.pitch) + ":" + juce::String(n.velocity));
-                scene.appendChild(juce::ValueTree("PATTERN", { { "track", t }, { "steps", p.steps }, { "fixedLength", p.fixedLength }, { "preset", p.preset }, { "feel", p.feel }, { "notes", notes.joinIntoString(" ") } }), nullptr);
+                scene.appendChild(juce::ValueTree("PATTERN", { { "track", t }, { "octaves", s.octaves[(size_t) t] }, { "steps", p.steps }, { "fixedLength", p.fixedLength }, { "preset", p.preset }, { "feel", p.feel }, { "notes", notes.joinIntoString(" ") } }), nullptr);
             }
             tree.appendChild(scene, nullptr);
         }
@@ -143,12 +148,17 @@ namespace Kush
                 auto& s = g.scenes[scene++];
                 s.section = (Section) juce::jlimit(0, kSections - 1, (int) child["section"]);
                 s.repeats = juce::jlimit(1, 16, (int) child["repeats"]);
+                if (child.hasProperty("keyRoot") && child.hasProperty("keyScale"))
+                    s.key = Scales::Key { juce::jlimit(0, 11, (int) child["keyRoot"]),
+                                          juce::jlimit(0, (int) Scales::all.size() - 1, (int) child["keyScale"]) };
                 for (const auto saved : child)
                 {
                     const int t = saved["track"];
                     if (!juce::isPositiveAndBelow(t, kTracks))
                         continue;
                     auto& p = s.patterns[(size_t) t];
+                    if (!g.tracks[(size_t) t].drums)
+                        s.octaves[(size_t) t] = juce::jlimit(-2, 2, (int) saved["octaves"]);
                     p.steps = validSteps(saved["steps"]);
                     for (auto& text : juce::StringArray::fromTokens(saved["notes"].toString(), " ", ""))
                         if (const auto v = juce::StringArray::fromTokens(text, ":", ""); v.size() == 4)
@@ -183,27 +193,41 @@ namespace Kush
 
     void changeKey(Groove& g, Scales::Key key)
     {
-        const int by = key.root - g.key.root;
+        for (int i = 0; i < kScenes; ++i)
+            if (!g.scenes[(size_t) i].key)
+                g.setSceneKey(i, key);
         g.key = key;
         for (auto& scene : g.scenes)
-            for (int t = 0; t < kTracks; ++t)
-                if (!g.tracks[(size_t) t].drums)
+            if (scene.key == key)
+                scene.key.reset();
+    }
+
+    void Groove::setSceneKey(int index, std::optional<Scales::Key> overrideKey)
+    {
+        const auto old = sceneKey(index);
+        auto& scene = scenes[(size_t) index];
+        scene.key = overrideKey;
+        const auto next = sceneKey(index);
+        if (old == next) return;
+        const int by = next.root - old.root;
+        for (int t = 0; t < kTracks; ++t)
+            if (!tracks[(size_t) t].drums)
+            {
+                auto& pattern = scene.patterns[(size_t) t];
+                if (juce::isPositiveAndBelow(pattern.preset, Library::size))
                 {
-                    auto& pattern = scene.patterns[(size_t) t];
-                    if (juce::isPositiveAndBelow(pattern.preset, Library::size))
-                    {
-                        pattern = Library::pattern(pattern.preset, t, key, scene.section,
-                                                   pattern.steps / kStepsPerBar, pattern.fixedLength);
-                        continue;
-                    }
-                    for (auto& n : std::exchange(pattern.notes, {}))
-                    {
-                        n.pitch = juce::jlimit(0, 127, n.pitch + by);
-                        if (!key.contains(n.pitch))
-                            n.pitch = std::max(0, key.step(n.pitch, n.pitch > 6 ? -1 : 1));
-                        pattern.add(n);
-                    }
+                    pattern = Library::pattern(pattern.preset, t, next, scene.section,
+                                               pattern.steps / kStepsPerBar, pattern.fixedLength);
+                    continue;
                 }
+                for (auto& n : std::exchange(pattern.notes, {}))
+                {
+                    n.pitch = juce::jlimit(0, 127, n.pitch + by);
+                    if (!next.contains(n.pitch))
+                        n.pitch = std::max(0, next.step(n.pitch, n.pitch > 6 ? -1 : 1));
+                    pattern.add(n);
+                }
+            }
     }
 
     Pattern rollOne(Role role, const Scales::Key& key, int steps, juce::Random& random)

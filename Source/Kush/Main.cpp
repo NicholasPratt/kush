@@ -53,6 +53,8 @@ private:
         {
             setUsingNativeTitleBar(true);
             setContentOwned(new Kush::CouchView(), true);
+            const auto message = view().getSession().reopenLastSong();
+            if (message.isNotEmpty()) view().getCouch().say(message);
             setResizable(true, true);
             setResizeLimits(854, 480, 10000, 10000);
             centreWithSize(getWidth(), getHeight());

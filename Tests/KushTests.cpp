@@ -275,6 +275,27 @@ struct SessionTests : juce::UnitTest
         expectWithinAbsoluteError(s.mixer(3).volumeDb.load(), -20.0f, 0.1f);
         expectWithinAbsoluteError(s.getMacros(2, 0)[0].get(), 0.9f, 0.01f, "tweaks to a sound are kept");
         expectEquals(notesIn(s, 4, 2), 1);
+        beginTest("Restart restores the last song and recovers interrupted playback edits");
+        s.edit([](Groove& g) { g.scenes[2].octaves[2] = 1; });
+        const auto interrupted = s.getGroove();
+        expect(s.checkpoint(error), error);
+        const auto copy = s.getProject().getAutosaveFile();
+        expect(copy.existsAsFile());
+        const auto bytes = copy.loadFileAsString();
+        s.newSong();
+        // Simulate the file left on disk after a crash instead of a clean close.
+        expect(copy.replaceWithText(bytes));
+        expectEquals(s.reopenLastSong(), "Recovered " + name);
+        expect(s.needsSaving() && s.getGroove() == interrupted);
+        expect(s.save(error), error);
+        expect(!copy.existsAsFile());
+        s.newSong();
+        expectEquals(s.reopenLastSong(), name);
+        expect(!s.needsSaving() && s.getGroove() == interrupted);
+        s.newSong();
+        expect(copy.replaceWithText("<broken"));
+        expectEquals(s.reopenLastSong(), name);
+        expect(!s.needsSaving() && s.getGroove() == interrupted);
         expect(!s.open(juce::File::getSpecialLocation(juce::File::tempDirectory), error), "not a song");
     }
 };
@@ -592,6 +613,32 @@ struct CouchTests : juce::UnitTest
         Couch c(s);
         const auto pattern = [&](int track) -> const Pattern& { return s.getGroove().scenes[(size_t) s.getScene()].patterns[(size_t) track]; };
 
+        beginTest("Double tapping a header edits only that scene");
+        {
+            Session song;
+            Couch controller(song);
+            tap(controller, Button::Up);
+            tap(controller, Button::Right);
+            tap(controller, Button::A);
+            expect(!controller.isMenuOpen());
+            tap(controller, Button::A);
+            expect(controller.isMenuOpen());
+            const auto originalSong = song.getGroove();
+            for (int row = 1; row <= 3; ++row)
+            {
+                tap(controller, Button::Down);
+                tap(controller, Button::Right);
+            }
+            const auto& edited = song.getGroove();
+            expectEquals(edited.scenes[1].repeats, 2);
+            expect(edited.scenes[1].section == Section::Intro);
+            expect(edited.sceneKey(1) != edited.key);
+            expect(edited.scenes[0] == originalSong.scenes[0]);
+            expect(Groove::fromTree(edited.toTree()) == edited);
+            tap(controller, Button::B);
+            expect(!controller.isMenuOpen());
+        }
+
         beginTest("The Scenes page switches between one scene and the whole song");
         tap(c, Button::R3);
         expect(s.isSongMode() && !s.isPlaying());
@@ -603,6 +650,7 @@ struct CouchTests : juce::UnitTest
 
         beginTest("Groove previews cancel cleanly and applying a scene is undoable");
         const auto beforePreview = s.getGroove();
+        const auto beforeTempo = s.getBpm();
         tap(c, Button::Back); tap(c, Button::Down); tap(c, Button::A);
         tap(c, Button::RB); tap(c, Button::Right);
         expect(s.getGroove() == beforePreview && !s.needsSaving());
@@ -610,11 +658,45 @@ struct CouchTests : juce::UnitTest
         tap(c, Button::B);
         expectEquals(notesIn(s, 5, 0), 0);
         expect(!s.needsSaving() && !s.canUndo());
+        expectEquals(s.getBpm(), beforeTempo);
         tap(c, Button::Back); tap(c, Button::Down); tap(c, Button::A);
         tap(c, Button::A);
         expect(pattern(5).preset >= 0);
+        const double presetTempo = Library::style(pattern(5).preset).bpm;
+        expectEquals(s.getBpm(), presetTempo);
         tap(c, Button::L3);
         expect(s.getGroove() == beforePreview);
+        expectEquals(s.getBpm(), beforeTempo);
+        expect(s.redo());
+        expectEquals(s.getBpm(), presetTempo);
+        expect(s.undo());
+        beginTest("Part octave changes rendered bass notes in one scene and survives saving");
+        tap(c, Button::RB);
+        tap(c, Button::RB);
+        const auto beforeOctave = s.getGroove();
+        const auto bassPitch = [&]() -> int
+        {
+            for (auto* clip : s.getEngine().getAudioTrack(2)->getClips())
+                if ((int) clip->state.getProperty("kushScene", -1) == 0)
+                    return dynamic_cast<te::MidiClip*>(clip)->getSequence().getNotes()[0]->getNoteNumber();
+            return -1;
+        };
+        const int originalPitch = bassPitch();
+        tap(c, Button::Back);
+        tap(c, Button::Down);
+        tap(c, Button::Down);
+        tap(c, Button::Right);
+        tap(c, Button::B);
+        expectEquals(bassPitch(), originalPitch + 12);
+        auto expected = beforeOctave;
+        expected.scenes[0].octaves[2] = 1;
+        expect(s.getGroove() == expected);
+        expect(Groove::fromTree(expected.toTree()) == expected);
+        tap(c, Button::L3);
+        expectEquals(bassPitch(), originalPitch);
+        tap(c, Button::LB);
+        tap(c, Button::LB);
+
         beginTest("Controller tuning and undo keep the pattern intact");
         const auto original = s.getGroove();
         tap(c, Button::Back);

@@ -235,7 +235,7 @@ namespace Kush::Library
             auto& part = result.patterns[(size_t) t];
             const int bars = part.steps / 16;
             const int suggested = result.section == Section::Build ? 4 : t < 2 ? 2 : t == 5 ? 8 : 4;
-            part = pattern(preset, t, g.key, result.section,
+            part = pattern(preset, t, g.sceneKey(scene), result.section,
                            part.fixedLength || bars > 1 || onlyTrack >= 0 ? bars : suggested, part.fixedLength);
         }
         return result;
@@ -249,7 +249,7 @@ namespace Kush::Library
         {
             auto& part = target.patterns[(size_t) t];
             if (juce::isPositiveAndBelow(part.preset, size))
-                part = pattern(part.preset, t, g.key, section, part.steps / 16, part.fixedLength);
+                part = pattern(part.preset, t, g.sceneKey(scene), section, part.steps / 16, part.fixedLength);
         }
     }
 }

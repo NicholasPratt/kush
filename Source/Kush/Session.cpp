@@ -44,45 +44,44 @@ namespace Kush
     Session::~Session() { engine.stop(); }
 
     //==============================================================================
-    void Session::edit(const std::function<void(Groove&)>& change, bool join)
+    void Session::edit(const std::function<void(Groove&)>& change, bool join, std::optional<double> bpm)
     {
         auto next = groove;
         change(next);
-        if (next == groove)
+        if (bpm == getBpm()) bpm.reset();
+        if (next == groove && !bpm)
             return;
         if (!join || past.empty())
         {
-            past.push_back(groove);
+            past.push_back({ groove, bpm ? std::optional<double>(getBpm()) : std::nullopt });
             if (past.size() > kUndoSteps)
                 past.erase(past.begin());
         }
         future.clear();
+        applyEdit(std::move(next), bpm);
+    }
+
+    void Session::applyEdit(Groove next, std::optional<double> bpm)
+    {
         groove = std::move(next);
+        if (bpm && std::abs(*bpm - getBpm()) >= 1.0e-6)
+            return setBpm(*bpm);  // also rebuilds the clips at the new tempo
         changed();
         render(false);
     }
 
-    bool Session::undo()
+    bool Session::restore(std::vector<HistoryEntry>& from, std::vector<HistoryEntry>& to)
     {
-        if (past.empty())
-            return false;
-        future.push_back(std::exchange(groove, past.back()));
-        past.pop_back();
-        changed();
-        render(false);
+        if (from.empty()) return false;
+        auto entry = std::move(from.back());
+        from.pop_back();
+        to.push_back({ std::move(groove), entry.bpm ? std::optional<double>(getBpm()) : std::nullopt });
+        applyEdit(std::move(entry.song), entry.bpm);
         return true;
     }
 
-    bool Session::redo()
-    {
-        if (future.empty())
-            return false;
-        past.push_back(std::exchange(groove, future.back()));
-        future.pop_back();
-        changed();
-        render(false);
-        return true;
-    }
+    bool Session::undo() { return restore(past, future); }
+    bool Session::redo() { return restore(future, past); }
 
     //==============================================================================
     te::TimePosition Session::timeAt(double beat)
@@ -144,6 +143,7 @@ namespace Kush
             const auto& was = rendered.scenes[(size_t) place.scene];
             for (int t = 0; t < kTracks; ++t)
                 if (moved || groove.swing != rendered.swing || now.steps() != was.steps()
+                    || now.octaves[(size_t) t] != was.octaves[(size_t) t]
                     || now.patterns[(size_t) t] != was.patterns[(size_t) t])
                     writeClip(t, place);
         }
@@ -212,7 +212,7 @@ namespace Kush
                 const int end = std::min(step + n.length, sceneEnd);
                 // Let go just before the next note, so repeated notes sound again.
                 const double start = step + late(step), length = std::max(0.25, end + (end < sceneEnd ? late(end) : 0.0) - start - 0.05);
-                sequence.addNote(n.pitch, te::BeatPosition::fromBeats(start / kStepsPerBeat),
+                sequence.addNote(playingScene(place.scene).playbackPitch(trackIndex, n.pitch), te::BeatPosition::fromBeats(start / kStepsPerBeat),
                                  te::BeatDuration::fromBeats(length / kStepsPerBeat), n.velocity, 0, nullptr);
             }
     }
@@ -684,6 +684,19 @@ namespace Kush
     bool Session::open(const juce::File& folder, juce::String& error)
     {
         const auto file = folder.getChildFile(Project::kProjectFileName);
+        const auto copy = folder.getChildFile(Project::kAutosaveFileName);
+        if (copy.existsAsFile() && copy.getLastModificationTime() >= file.getLastModificationTime())
+        {
+            if (loadSong(copy, true, error))
+                return true;
+            error.clear();
+        }
+        return loadSong(file, false, error);
+    }
+
+    bool Session::loadSong(const juce::File& file, bool recovery, juce::String& error)
+    {
+        const auto folder = file.getParentDirectory();
         const auto xml = juce::XmlDocument::parse(file);
         if (xml == nullptr || xml->getChildByName(Groove::treeType) == nullptr)
         {
@@ -692,7 +705,7 @@ namespace Kush
         }
         wantsToPlay = false;
         engine.stop();
-        if (!project.load(folder, error))
+        if (!(recovery ? project.recover(file, error) : project.load(folder, error)))
             return false;
         past.clear();
         future.clear();
@@ -705,8 +718,45 @@ namespace Kush
         for (int t = 0; t < kTracks; ++t)   // the instruments come back with the Edit, tweaks and all
             appliedSounds[(size_t) t] = engine.getInstrument(t) != nullptr ? groove.tracks[(size_t) t].sound : juce::String();
         render(true);
-        touched = false;
+        touched = recovery;
+        rememberSong();
         return true;
+    }
+
+    void Session::rememberSong()
+    {
+        const auto path = project.getFolder().getFullPathName();
+        if (getSetting("KushLastSong", {}) == path) return;
+        setSetting("KushLastSong", path);
+        engine.getTracktion().getPropertyStorage().getPropertiesFile().saveIfNeeded();
+    }
+
+    juce::String Session::reopenLastSong()
+    {
+        const auto path = getSetting("KushLastSong", {});
+        juce::File folder;
+        if (juce::File::isAbsolutePath(path))
+            folder = juce::File(path);
+        else
+        {
+            const auto songs = listSongs();
+            if (songs.empty()) return {};
+            folder = songs.front();
+        }
+        juce::String error;
+        if (!open(folder, error))
+            return "Couldn't reopen " + folder.getFileName();
+        return touched ? "Recovered " + songName : songName;
+    }
+
+    bool Session::checkpoint(juce::String& error)
+    {
+        if (!touched || audition) return true;
+        if (project.isUntitled()) return save(error);
+        engine.syncNow();
+        storeGroove();
+        project.markDirty();
+        return project.autosave(error);
     }
 
     bool Session::save(juce::String& error)
@@ -717,7 +767,10 @@ namespace Kush
         const bool saved = project.isUntitled() ? project.saveAs(AppIdentity::songsRoot().getChildFile(songName), error)
                                                 : project.save(error);
         if (saved)
+        {
             touched = false;
+            rememberSong();
+        }
         return saved;
     }
 

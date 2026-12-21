@@ -4,6 +4,7 @@
 #include <juce_data_structures/juce_data_structures.h>
 #include <array>
 #include <vector>
+#include <optional>
 
 /**
     The song as Kush sees it: eight tracks by eight scenes, with a pattern of steps in each cell.
@@ -50,9 +51,20 @@ namespace Kush
     struct Scene
     {
         std::array<Pattern, kTracks> patterns;
+        std::array<int, kTracks> octaves {};
+        int playbackPitch(int track, int pitch) const
+        {
+            const int shifted = pitch + 12 * octaves[(size_t) track];
+            // Keep the pitch class at the ends of the MIDI range.
+            if (shifted < 0) return pitch % 12;
+            if (shifted > 127) return 127 - (127 - pitch) % 12;
+            return shifted;
+        }
+
         int repeats = 1;   // how many times the song plays it
 
         Section section = Section::Groove;
+        std::optional<Scales::Key> key;
 
         /** As long as its longest pattern, including empty recording space; shorter ones loop inside it. */
         int steps() const;
@@ -78,6 +90,9 @@ namespace Kush
 
         /** The scenes the song plays, in order: those with something in them. */
         std::vector<int> songOrder() const;
+
+        Scales::Key sceneKey(int index) const { return scenes[(size_t) index].key.value_or(key); }
+        void setSceneKey(int index, std::optional<Scales::Key>);
 
         juce::ValueTree toTree() const;
         /** Reads a saved groove. Values out of range are corrected, and unusable notes dropped. */
