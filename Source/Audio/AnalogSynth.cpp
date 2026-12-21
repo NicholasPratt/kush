@@ -55,6 +55,12 @@ const char* AnalogSynth::xmlTypeName = "hachiAnalogSynth";
 
 AnalogSynth::AnalogSynth(te::PluginCreationInfo info) : EffectPlugin(info)
 {
+    concertA = addKnob("concertA", "Tuning", { 400.f, 480.f, 1.f }, 440.f,
+                       [](float v) { return juce::String(v, 0) + " Hz"; }, "Tuning");
+    pocketMode = addChoice("pocketMode", "Engine", { "Analog", "Pocket FM", "Strings", "Wub" }, 0, "Voice");
+    character = addKnob("character", "Character", { 0.f, 1.f, .01f }, .5f, percentText, "Voice");
+    fmRatio = addKnob("fmRatio", "Ratio", { .5f, 8.f, .01f }, 2.f,
+                      [](float v) { return juce::String(v, 2); }, "Voice");
     saw       = addKnob("saw", "Saw", { 0.f, 1.f, 0.01f }, 1.f, percentText, "Wave Mixer");
     pulse     = addKnob("pulse", "Pulse", { 0.f, 1.f, 0.01f }, 0.f, percentText, "Wave Mixer");
     pwm       = addKnob("pwm", "PW", { 0.0f, 1.0f, 0.01f }, 0.4f, percentText, "Wave Mixer");
@@ -117,6 +123,7 @@ bool AnalogSynth::isControlActive(const te::AutomatableParameter& p) const
 
 void AnalogSynth::initialise(const te::PluginInitialisationInfo& info)
 {
+    fm = {};
     maxBlock = juce::jmax(64, info.blockSizeSamples);
     auto& d = *dsp;
     // Set the rate before Reset sizes the mix bus and prepares each voice.
@@ -130,6 +137,7 @@ void AnalogSynth::initialise(const te::PluginInitialisationInfo& info)
 
 void AnalogSynth::reset()
 {
+    fm = {};
     dsp->synth.AllNotesOff();
 }
 
@@ -179,7 +187,7 @@ void AnalogSynth::applySettings(bool force)
     set(kBenderDco, 2.0 / 12.0);   // the pitch wheel bends a tone each way
     set(kBenderVcf, 0.0);
     set(kBenderLfo, 0.0);
-    set(kTuning, 0.0);
+    set(kTuning, 12.0 * std::log2(concertA->getCurrentValue() / 440.0));
     set(kArpeggio, 0.0);           // Hachi Studio's Arpeggiator does this, in time with the song
     set(kHold, 0.0);
     set(kTranspose, 0.0);
@@ -197,7 +205,14 @@ void AnalogSynth::applyToBuffer(const te::PluginRenderContext& fc)
         return;
     juce::ScopedNoDenormals noDenormals;
     auto& d = *dsp;
-    applySettings(false);
+    const int mode = choiceOf(*pocketMode);
+    if (mode != pocketEngine)
+    {
+        reset();
+        pocketEngine = mode;
+    }
+    if (!pocketEngine)
+        applySettings(false);
 
     auto& b = *fc.destBuffer;
     const bool stereo = b.getNumChannels() > 1;
@@ -206,6 +221,19 @@ void AnalogSynth::applyToBuffer(const te::PluginRenderContext& fc)
 
     auto handle = [&](const juce::MidiMessage& m)
     {
+        if (pocketEngine)
+        {
+            if (m.isNoteOn())
+                fm.note(m.getNoteNumber(), m.getFloatVelocity(), (float) sampleRate);
+            else if (m.isNoteOff())
+            {
+                for (auto& v : fm.voices)
+                    if (v.key == m.getNoteNumber()) v.released = true;
+            }
+            else if (m.isAllNotesOff() || m.isAllSoundOff())
+                fm = {};
+            return;
+        }
         if (m.isNoteOn())
             d.synth.NoteOn(m.getNoteNumber(), m.getVelocity());
         else if (m.isNoteOff())
@@ -219,7 +247,7 @@ void AnalogSynth::applyToBuffer(const te::PluginRenderContext& fc)
     };
 
     if (fc.bufferForMidiMessages != nullptr && fc.bufferForMidiMessages->isAllNotesOff)
-        d.synth.AllNotesOff();
+        reset();
 
     // Render between MIDI events, so each note starts on its own sample.
     int done = 0;
@@ -246,7 +274,12 @@ void AnalogSynth::applyToBuffer(const te::PluginRenderContext& fc)
                                  (int) std::floor(((*midi)[next].getTimeStamp() + fc.midiBufferOffset) * sampleRate));
         until = juce::jmin(until, done + maxBlock);
         float* o[2] = { out[0] + done, (stereo ? out[1] : out[0]) + done };
-        if (stereo)
+        if (pocketEngine)
+            fm.render(o[0], o[1], until - done, (float) sampleRate, concertA->getCurrentValue(), cutoff->getCurrentValue(),
+                      resonance->getCurrentValue(), mode, envAmount->getCurrentValue(), fmRatio->getCurrentValue(),
+                      character->getCurrentValue(), (float) getTempo(),
+                      attack->getCurrentValue(), decay->getCurrentValue(), sustain->getCurrentValue(), release->getCurrentValue());
+        else if (stereo)
             d.synth.ProcessBlock(nullptr, o, 2, until - done, false);
         else
         {

@@ -42,6 +42,8 @@ DrumSampler::DrumSampler(te::PluginCreationInfo info) : EffectPlugin(info)
         // Keep the Tune ID for existing projects and automation.
         p.tune   = addKnob(id + "Tune", name + "Pitch", { -24.0f, 24.0f, 0.1f }, 0.0f,
                            [](float v) { return signedText(v, 1, " st"); }, row);
+        p.bend = addKnob(id + "Bend", name + "Sweep", { 0.f, 1.f, .01f }, .25f, percentText, row);
+        p.metal = addKnob(id + "Metal", name + "FM", { 0.f, 1.f, .01f }, .2f, percentText, row);
         p.attack = addKnob(id + "Attack", name + "Attack", { 0.0f, 200.0f, 0.1f, 0.4f }, 0.0f,
                            [](float v) { return juce::String(v, 1) + " ms"; }, row);
         p.decay  = addKnob(id + "Decay", name + "Decay", { 0.02f, 1.0f, 0.01f }, 1.0f,
@@ -64,6 +66,7 @@ DrumSampler::DrumSampler(te::PluginCreationInfo info) : EffectPlugin(info)
             setLabel(send, label + " Send");
         }
     }
+    synthesis = addToggle("synthesis", "Synth drums", false, "Kit");
     velocity = addKnob("velocity", "Velocity", { 0.0f, 1.0f, 0.01f }, 0.7f, percentText, "Kit");
     volume   = addKnob("volume", "Volume", { -36.0f, 6.0f, 0.1f }, 0.0f, dbText, "Kit");
     for (int i = 0; i < kPads; ++i)
@@ -274,7 +277,8 @@ void DrumSampler::start(int pad, int vel, bool preview)
 {
     auto sample = slots[(size_t) pad].get();
     activity[(size_t) pad] = 1.0f;
-    if (sample == nullptr)
+    const bool synthetic = synthesis->getCurrentValue() > .5f;
+    if (!synthetic && sample == nullptr)
         return;
     const auto& p = pads[(size_t) pad];
     const int group = choiceOf(*p.choke);
@@ -296,6 +300,7 @@ void DrumSampler::start(int pad, int vel, bool preview)
                 voice = &v;
     }
     auto& v = *voice;
+    v.synthetic = synthetic;
     v.sample = sample;
     v.pad = pad;
     v.preview = preview;
@@ -310,8 +315,10 @@ void DrumSampler::start(int pad, int vel, bool preview)
     v.panR = juce::jmin(1.0f, v.panR);
 
     // Decay: Full plays the whole sound; less fades it out over that share of it.
-    const float decay = p.decay->getCurrentValue();
-    const double playSeconds = sample->lengthSeconds() / (v.step * sampleRate / sample->rate);
+    if (synthetic)
+        v.drum.start(pad, (float) sampleRate, p.decay->getCurrentValue(), p.bend->getCurrentValue(), p.metal->getCurrentValue());
+    const float decay = synthetic ? 1.f : p.decay->getCurrentValue();
+    const double playSeconds = synthetic ? 0.0 : sample->lengthSeconds() / (v.step * sampleRate / sample->rate);
     juce::ADSR::Parameters env;
     env.attack = p.attack->getCurrentValue() / 1000.0f;
     env.decay = decay >= 0.995f ? 0.0f : (float) (decay * playSeconds);
@@ -333,7 +340,7 @@ void DrumSampler::start(int pad, int vel, bool preview)
 void DrumSampler::setVoicePitch(Voice& voice, float semitones)
 {
     voice.pitch = semitones;
-    voice.step = voice.sample->rate / sampleRate * std::exp2(semitones / 12.0);
+    voice.step = (voice.synthetic ? 1.0 : voice.sample->rate / sampleRate) * std::exp2(semitones / 12.0);
 }
 
 void DrumSampler::render(Voice& v, const Outputs& out, int n)
@@ -345,19 +352,19 @@ void DrumSampler::render(Voice& v, const Outputs& out, int n)
     for (int bus = 0; bus < kSendCount; ++bus)
         if (out[(size_t) (3 + 2 * bus)] != nullptr)
             sendGains[(size_t) bus] = juce::Decibels::decibelsToGain(pad.sends[(size_t) bus]->getCurrentValue(), -80.0f);
-    const auto& s = *v.sample;
-    const int length = s.audio.getNumSamples();
-    const bool stereo = s.audio.getNumChannels() > 1;
+    const int length = v.synthetic ? 0 : v.sample->audio.getNumSamples();
+    const bool stereo = !v.synthetic && v.sample->audio.getNumChannels() > 1;
     for (int i = 0; i < n; ++i)
     {
-        if (v.pos >= length || !v.env.isActive())
+        if ((v.synthetic ? v.drum.amp < .0001f : v.pos >= length) || !v.env.isActive())
         {
             v.active = false;
             v.sample = nullptr;   // the slot or the graveyard still holds it
             return;
         }
         const float e = v.env.getNextSample() * v.gain;
-        const float a = s.read(0, v.pos), b = stereo ? s.read(1, v.pos) : a;
+        const float a = v.synthetic ? v.drum.tick((float) v.step) : v.sample->read(0, v.pos);
+        const float b = stereo ? v.sample->read(1, v.pos) : a;
         const float left = v.tilt[0].process(a) * e * v.panL;
         const float right = v.tilt[1].process(b) * e * v.panR;
         out[0][i] += left;
@@ -472,6 +479,28 @@ void DrumSampler::applyToBuffer(const te::PluginRenderContext& fc)
     for (int i = 0; i < previewNoteCount; ++i)
         previewNotes[(size_t) i].at -= fc.bufferNumSamples;
 
+    // Audition the selection through this track, its effects and the master.
+    // Preview audio never reaches an offline export.
+    if (!fc.isRendering)
+    {
+        if (auto selection = breakPreview.get(); selection != listening)
+        {
+            listening = selection;
+            listenPosition = 0;
+        }
+        if (listening)
+        {
+            const double increment = listening->rate / sampleRate;
+            const double end = listening->audio.getNumSamples();
+            for (int i = 0; i < fc.bufferNumSamples && listenPosition < end; ++i)
+            {
+                const float ramp = (float) juce::jmin(1., juce::jmin(listenPosition, end - listenPosition) / (.003 * listening->rate));
+                for (int ch = 0; ch < juce::jmin(2, channels); ++ch)
+                    out[(size_t) ch][i] += .65f * ramp * listening->read(ch, listenPosition);
+                listenPosition += increment;
+            }
+        }
+    }
     const float gain = juce::Decibels::decibelsToGain(volume->getCurrentValue());
     for (int ch = 0; ch < channels; ++ch)
         juce::FloatVectorOperations::multiply(out[(size_t) ch], gain, fc.bufferNumSamples);

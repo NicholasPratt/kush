@@ -31,6 +31,7 @@ namespace Kush
         bool isPlaying() const { return engine.getState() != AudioEngine::State::Stopped; }
         void play();
         void stop();
+        void auditionScene(std::optional<Scene>);
         void togglePlay() { isPlaying() ? stop() : play(); }
         /** The scene being played or edited. */
         int getScene() const { return scene; }
@@ -52,6 +53,8 @@ namespace Kush
         void noteOff(int track, int pitch);
 
         // Sound and mix
+        bool hugeEnabled() const;
+        void toggleHuge();
         void setSound(int track, const Sound&);
         /** One control on the Sound page, 0 to 1. */
         struct Macro
@@ -66,6 +69,7 @@ namespace Kush
         /** The right stick: opens or closes the track's filter, and adds bite. Amounts are -1 to 1. */
         void sweepFilter(int track, float cutoff, float resonance);
         TrackParams& mixer(int track) { return engine.getTrack(track); }
+        void setPan(int track, float pan);
         void setVolume(int track, float db);
         void toggleMute(int track);
         void toggleSolo(int track);
@@ -102,7 +106,9 @@ namespace Kush
         void storeGroove();
         te::TimePosition timeAt(double beat);
         double beatNow() const;
-        double sceneBeats(int s) const { return groove.scenes[(size_t) s].steps() / (double) kStepsPerBeat; }
+        std::optional<Scene> audition;
+        const Scene& playingScene(int s) const { return audition && scene == s ? *audition : groove.scenes[(size_t) s]; }
+        double sceneBeats(int s) const { return playingScene(s).steps() / (double) kStepsPerBeat; }
         EffectPlugin* insert(int track, const char* type) const;
         EffectPlugin* ensureInsert(int track, const char* type);
 

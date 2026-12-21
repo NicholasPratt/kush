@@ -20,7 +20,7 @@ public:
         const auto args = getCommandLineParameterArray();
         if (const int i = args.indexOf("--snapshots"); i >= 0 && i + 1 < args.size())
         {
-            writeSnapshots(juce::File::getCurrentWorkingDirectory().getChildFile(args[i + 1].unquoted()));
+            Kush::writeSnapshots(juce::File::getCurrentWorkingDirectory().getChildFile(args[i + 1].unquoted()));
             quit();
             return;
         }
@@ -77,53 +77,6 @@ private:
         }
         void closeButtonPressed() override { JUCEApplication::getInstance()->systemRequestedQuit(); }
     };
-
-    /** Dev aid: --snapshots <folder> draws each page to a PNG, using none of your songs or settings. */
-    static void writeSnapshots(const juce::File& folder)
-    {
-        AppIdentity::testRoot() = juce::File::createTempFile("kush-snapshots");
-        folder.createDirectory();
-        {
-            using namespace Kush;
-            CouchView view;
-            auto& couch = view.getCouch();
-            const auto tap = [&](Button b) { couch.button(b, true); couch.button(b, false); };
-            const auto write = [&](const juce::String& name)
-            {
-                couch.tick(5.0, {});   // lets messages fade
-                const auto file = folder.getChildFile(name + ".png");
-                file.deleteFile();
-                juce::FileOutputStream stream(file);
-                juce::PNGImageFormat().writeImageToStream(view.createComponentSnapshot(view.getLocalBounds()), stream);
-            };
-            juce::Random random(7);
-            view.getSession().edit([&](Groove& g)
-            {
-                for (const int s : { 0, 1, 2, 3, 4 })
-                    for (int t = 0; t < kTracks; ++t)
-                        if ((s != 0 || t > 2) && random.nextInt(5) < 1 + s)
-                            g.scenes[(size_t) s].patterns[(size_t) t] = rollOne(roleOf(t), g.key, s == 3 ? 32 : 16, random);
-                g.scenes[1].repeats = 4;
-                g.scenes[3].repeats = 2;
-            });
-            tap(Button::Right);
-            write("1-scenes");
-            tap(Button::RT);
-            write("2-steps-drums");
-            tap(Button::RB); tap(Button::RB);
-            write("2-steps-notes");
-            tap(Button::RT);
-            write("3-jam");
-            tap(Button::RT);
-            for (int i = 0; i < 2; ++i) tap(Button::Down);
-            write("4-sound");
-            tap(Button::RT);
-            write("5-mix");
-            tap(Button::Back);
-            write("6-menu");
-        }
-        AppIdentity::testRoot().deleteRecursively();
-    }
 
     std::unique_ptr<Window> window;
 };

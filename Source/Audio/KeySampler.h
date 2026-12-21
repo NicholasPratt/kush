@@ -47,6 +47,7 @@ public:
     /** Plays a key now (from the window's keyboard). Any thread. */
     void playKey(int note, bool on);
 
+    te::AutomatableParameter* concertA;
     te::AutomatableParameter *sound, *root, *fine, *start, *loop, *loopStart;
     te::AutomatableParameter *attack, *decay, *sustain, *release;
     te::AutomatableParameter *velocity, *tone, *volume;

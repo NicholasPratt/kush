@@ -1,4 +1,5 @@
 #pragma once
+#include "PocketFM.h"
 
 #include "Samples.h"
 #include "../Model/DrumPattern.h"
@@ -50,6 +51,7 @@ public:
 
     /** Plays a pad now (clicking it in the window), at this velocity. Any thread. */
     void audition(int pad, int velocity = 100);
+    void listenToBreak(Sample::Ptr sample) { breakPreview.set(std::move(sample)); }
     /** Loops a pattern through this sampler while the song transport is stopped. Message thread. */
     void previewPattern(const DrumPattern&, bool restart);
     void stopPatternPreview();
@@ -59,17 +61,19 @@ public:
 
     struct Pad
     {
-        te::AutomatableParameter *tune, *attack, *decay, *tone, *level, *pan, *choke;
+        te::AutomatableParameter *tune, *attack, *decay, *tone, *level, *pan, *choke, *bend, *metal;
         std::array<te::AutomatableParameter*, kSendCount> sends;
     };
     std::array<Pad, kPads> pads;
-    te::AutomatableParameter *velocity, *volume;
+    te::AutomatableParameter *velocity, *volume, *synthesis;
 
 private:
     static constexpr int kOutputChannels = 2 * (1 + kSendCount);
     using Outputs = std::array<float*, kOutputChannels>;
     struct Voice
     {
+        PocketFM::Drum drum {};
+        bool synthetic = false;
         Sample::Ptr sample;
         int pad = -1;
         double pos = 0, step = 1;
@@ -90,6 +94,9 @@ private:
     void reloadPad(int pad);
     void applyPreviewRequest(bool transportPlaying);
 
+    SampleSlot breakPreview;
+    Sample::Ptr listening;
+    double listenPosition = 0;
     std::array<SampleSlot, kPads> slots;
     std::array<Voice, kVoices> voices;
     std::array<std::atomic<float>, kPads> activity {};

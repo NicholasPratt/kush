@@ -1,4 +1,5 @@
 #pragma once
+#include "PocketFM.h"
 
 #include "Effects.h"
 #include "EqDeEsser.h"
@@ -45,6 +46,7 @@ public:
     static juce::StringArray voiceModeNames() { return { "Mono", "Poly I", "Poly II" }; }
 
     // Oscillator
+    te::AutomatableParameter* concertA;
     te::AutomatableParameter *saw, *pulse, *pwm, *pwmSource, *sub, *noise, *range;
     // Filter
     te::AutomatableParameter *hpf, *cutoff, *resonance, *envAmount, *envInvert, *lfoAmount, *keyFollow;
@@ -55,7 +57,10 @@ public:
     // Voice
     te::AutomatableParameter *voiceMode, *glide, *chorus, *analog, *volume;
 
+    te::AutomatableParameter *pocketMode, *fmRatio, *character;
 private:
+    PocketFM::Synth fm;
+    int pocketEngine = 0;
     struct Dsp;
     std::unique_ptr<Dsp> dsp;
     void applySettings(bool force);

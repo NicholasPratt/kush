@@ -1,4 +1,5 @@
 #pragma once
+#include "HugeMaster.h"
 
 #include "Effects.h"
 
@@ -65,9 +66,10 @@ public:
 
     static constexpr double kLookaheadSeconds = 0.003;
 
-    te::AutomatableParameter *gain, *ceiling, *release, *truePeak;
+    te::AutomatableParameter *gain, *ceiling, *release, *truePeak, *huge;
 
 private:
+    HugeMaster masterShape;
     int lookahead = 1;
     juce::AudioBuffer<float> delay;        // the audio, waiting for the gain to catch up
     std::vector<float> wanted;             // gain each sample needs, over the lookahead

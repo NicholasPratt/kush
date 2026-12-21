@@ -5,9 +5,12 @@
 
 namespace Kush
 {
+    class TitleScreen;
+    void writeSnapshots(const juce::File& folder);
+
     /** Draws the couch interface, big enough to read across a room, and feeds it the controllers
         (or the keyboard). Laid out on a 1280 x 720 canvas that's scaled to fit the screen. */
-    class CouchView : public juce::Component, private juce::Timer
+    class CouchView : public juce::Component, private juce::Timer, private juce::MidiInputCallback
     {
     public:
         CouchView();
@@ -16,17 +19,42 @@ namespace Kush
         void paint(juce::Graphics&) override;
         bool keyPressed(const juce::KeyPress&) override;
         bool keyStateChanged(bool) override;
+        void mouseDown(const juce::MouseEvent&) override;
+        void mouseUp(const juce::MouseEvent&) override;
+        void mouseDrag(const juce::MouseEvent&) override;
+        void mouseMove(const juce::MouseEvent&) override;
+        void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
         void focusLost(FocusChangeType) override;
 
         Couch& getCouch() { return couch; }
         Session& getSession() { return session; }
 
     private:
+        juce::Image appIcon;
+        friend struct TitleTests;
+        friend void writeSnapshots(const juce::File&);
+        std::unique_ptr<TitleScreen> title;
+        double titleTime = 0;
+        std::optional<double> snapshotHour;
+        void routeButton(Button, bool);
         void timerCallback() override;
         void pollKeyboard();
         using Area = juce::Rectangle<float>;
+        using Point = juce::Point<float>;
+        struct Target { Area bounds; std::function<void(Point, bool)> press; };
+        std::vector<Target> targets;
+        std::function<void(Point)> drag;
+        std::optional<Button> mouseButton;
+        int menuFirst = 0;
+        juce::AffineTransform layoutTransform() const;
+        void pointerDown(Point, bool right);
+        void releasePointer();
+        void hold(Button);
+        void buttonTarget(Area, Button);
         void paintHeader(juce::Graphics&);
         void paintFooter(juce::Graphics&);
+        void grooveButton(juce::Graphics&, Area);
+        void paintLibrary(juce::Graphics&, Area);
         void paintScenes(juce::Graphics&, Area);
         void paintSteps(juce::Graphics&, Area);
         void paintJam(juce::Graphics&, Area);
@@ -35,7 +63,21 @@ namespace Kush
         void paintMenu(juce::Graphics&);
         /** Draws a button as it looks on the controller, and returns how wide it was. */
         float paintButton(juce::Graphics&, Button, float x, float centreY, float size = 28.0f);
-        juce::Colour colourOf(int track) { return juce::Colour(session.mixer(track).colour); }
+        juce::Colour kBack, kPanel, kCell, kText, kDim, kLeaf, kRecord;
+        juce::Colour colourOf(int track)
+        {
+            auto colour = juce::Colour(session.mixer(track).colour);
+            return couch.theme() == 0 ? colour : colour.withRotatedHue(.21f * (float) couch.theme())
+                .withBrightness(.98f).interpolatedWith(juce::Colours::white, .22f);
+        }
+
+        void handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage&) override;
+        void updateMidi(int direction);
+        juce::CriticalSection midiLock;
+        std::vector<juce::MidiMessage> pendingMidi, incoming;
+        juce::String midiID;
+        std::unique_ptr<juce::MidiInput> keyboard;
+        juce::MidiDeviceListConnection deviceChanges;
 
         Session session;
         Couch couch { session };
@@ -43,7 +85,7 @@ namespace Kush
         std::array<bool, kButtons> keys {};
         std::array<float, kTracks> meters {};
         double lastTick = 0;
-        float beatGlow = 0;
+        float beatGlow = 0, masterPeak = 0;
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(CouchView)
     };
 }

@@ -12,7 +12,7 @@
 namespace Kush
 {
     inline constexpr int kTracks = 8, kScenes = 8;
-    inline constexpr int kStepsPerBar = 16, kStepsPerBeat = 4, kMaxSteps = 128;
+    inline constexpr int kStepsPerBar = 16, kStepsPerBeat = 4, kMaxSteps = 64 * kStepsPerBar;
     inline constexpr int kDrumRows = 16, kFirstDrumNote = 48;   // the Drum Sampler's pads
     inline constexpr int kGhost = 45, kNormal = 95, kAccent = 127;
 
@@ -22,10 +22,18 @@ namespace Kush
         bool operator==(const Note&) const = default;
     };
 
+    enum class Section { Groove, Intro, Verse, Breakdown, Build, Drop, Bridge, Outro };
+    inline constexpr const char* sectionNames[] { "Groove", "Intro", "Verse", "Breakdown", "Build up", "Drop", "Bridge", "Outro" };
+    inline constexpr int kSections = (int) std::size(sectionNames);
+
     struct Pattern
     {
-        int steps = kStepsPerBar;   // 16, 32, 64 or 128
+        int steps = kStepsPerBar;   // 1 to 64 bars
         std::vector<Note> notes;    // by step, then pitch
+
+        bool fixedLength = false;
+        int preset = -1;       // manual edits detach a part from the section arranger
+        int feel = 0;          // local shuffle when the song swing is zero
 
         /** The note of this pitch that starts here, or nullptr. */
         const Note* at(int step, int pitch) const;
@@ -44,7 +52,9 @@ namespace Kush
         std::array<Pattern, kTracks> patterns;
         int repeats = 1;   // how many times the song plays it
 
-        /** As long as its longest pattern; shorter ones loop inside it. */
+        Section section = Section::Groove;
+
+        /** As long as its longest pattern, including empty recording space; shorter ones loop inside it. */
         int steps() const;
         bool isEmpty() const;
         bool operator==(const Scene&) const = default;
@@ -62,6 +72,8 @@ namespace Kush
         std::array<Scene, kScenes> scenes;
         std::array<TrackSettings, kTracks> tracks;
         Scales::Key key { 9, 1 };   // A minor
+        static constexpr std::array<int, 8> tunings { 415, 424, 432, 436, 440, 442, 444, 448 };
+        int concertA = 440;
         int swing = 0;              // 0 to 66: how late every second step is, as a % of half a step
 
         /** The scenes the song plays, in order: those with something in them. */

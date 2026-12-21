@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Gamepad.h"
+#include "Breaks.h"
 #include "Session.h"
 
 namespace Kush
@@ -39,15 +40,27 @@ namespace Kush
                                                              Button::X, Button::A, Button::Y, Button::B };
         int jamPitch(int pad) const;
         bool isJamPadDown(int pad) const { return jamHeld[(size_t) pad] >= 0; }
+        void midiNote(int pitch, int velocity);
+        void releaseMidi();
+        bool midiDown(int pitch) const { return midiHeld[(size_t) pitch] >= 0; }
+        juce::String midiName;
+        std::function<void(int)> selectMidi;
+        std::function<void()> pairMidi;
         bool isRecording() const { return recording; }
         // Sound page: row 0 is the sound itself, then the macros
         int soundRow() const { return macroRow; }
+        static constexpr const char* themes[] { "Kush", "Ice Station", "Solar Flare", "After Hours", "Astral" };
+        int theme() const { return themeIndex; }
+
         // Menu
+        bool isBreak() const { return session.getGroove().tracks[(size_t) currentTrack].sound.startsWith("Break "); }
+        const Breaks* slicer() const { return slicing ? &cuts : nullptr; }
+        const VideoImport* videoEntry() const { return typing ? &video : nullptr; }
         bool isMenuOpen() const { return menuOpen; }
         struct MenuItem { juce::String name, value; std::function<void(int)> change; std::function<void()> choose; };
         std::vector<MenuItem> menuItems();
         int menuRow() const { return menuCursor; }
-        juce::String menuTitle() const { return choosingSong ? "Open a song" : "Menu"; }
+        juce::String menuTitle() const { return typing ? "YouTube   /   Enter video ID" : slicing ? "Break slicer" : choosingSong ? "Open a song" : "Menu"; }
 
         struct Hint { Button button; juce::String text; };
         std::vector<Hint> hints() const;
@@ -64,6 +77,17 @@ namespace Kush
         static constexpr double kRepeatDelay = 0.35, kRepeatRate = 0.09, kClearSeconds = 0.6;
 
     private:
+        friend class CouchView;
+        bool browsing = false, onePart = false, wasPlaying = false, wasSong = false;
+        int preset = 0;
+        Scene candidate;
+        void openGrooves();
+        void selectGroove(int);
+        void finishGrooves(bool apply);
+        void changeSection(int by);
+        /** Start plays the scenes in order, or loops the one that's chosen. */
+        void playSong(bool);
+        void resizePattern(int by);
         void press(Button);
         void release(Button);
         void move(int dx, int dy);
@@ -113,13 +137,21 @@ namespace Kush
         bool clearing = false;
         double clearHeld = 0;
 
-        struct Take { int track, pitch, step, scene; double held = 0; bool released = false; };
+        std::array<int, 128> midiHeld;
+        void recordNote(int pitch, int velocity);
+        struct Take { int track, pitch, step, scene, velocity; double held = 0; bool released = false; };
         std::vector<Take> takes;
         std::array<int, 8> jamHeld;   // the pitch each pad is playing, or -1
         int jamTrack = 0;
         bool recording = false, octaveMoved = false;
 
+        Breaks cuts;
+        VideoImport video;
+        bool typing = false, slicing = false;
+        void chop();
+        void previewBreak(bool);
         bool menuOpen = false, choosingSong = false;
+        int themeIndex = 0;
         int menuCursor = 0;
         std::vector<juce::File> songs;
         juce::String messageText;

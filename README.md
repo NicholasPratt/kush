@@ -1,12 +1,36 @@
 # Kush
 
 A couch groovebox: make techno from the sofa with a game controller. Eight tracks, eight scenes, big
-type, and no mouse, dialogs or save button. In the spirit of Music 2000 and Korg Gadget.
+type, automatic saving and optional mouse controls. In the spirit of Music 2000 and Korg Gadget.
 
-![Scenes](docs/screenshots/1-scenes.png)
+| Day | Night |
+|---|---|
+| ![Alien mushroom forest](docs/screenshots/0-title.png) | ![Neon skyline](docs/screenshots/0-night.png) |
+
+Kush opens with a silent, looping light show inspired by [Acid Warp](https://eyecandyarchive.com/Acidwarp/).
+The sky follows your computer’s local clock. The neon city fades into a mushroom forest from
+6 to 8 am and returns from 5 to 7 pm, even if you leave the animation running all day.
+Press **Y** or click **Full screen** to expand the light show. Press **A** or click the landscape to enter Scenes. **F11** toggles fullscreen anywhere.
+
 
 Kush is a fork of [Hachi Studio](https://github.com/NicholasPratt/hachi-studio) and uses its audio
 engine, synth, samplers and effects.
+
+## Testing with a mouse
+
+Click the page tabs, the controller prompts along the bottom, or **Play** and **Menu**.
+In the menu, click the arrows to change values. Scroll or use the arrows at the top to see more rows.
+Click outside to go back.
+
+- **Scenes** — Click a track name to select it, or a grid cell to launch its scene. Right-click a track to mute.
+  Click **Scene** or **Song** at the bottom to choose what plays.
+- **Steps** — Click to toggle a hit or note. Drag across a row to paint drums or stretch a note.
+  Right-click to change loudness. Scroll for more pitches and click a row label to audition it.
+- **Jam** — Hold a pad to play. Scroll to change octaves or drum banks.
+- **Sound** — Click a preset name to go forward, right-click to go back. Click the drum label to change pads.
+  Drag a colored bar to shape the sound. The wheel adjusts the selected control.
+- **Mix** — Drag faders vertically and pan labels horizontally. Click a track name to mute,
+  right-click its strip to solo and click the Huge panel to toggle it.
 
 ## Playing it
 
@@ -21,21 +45,91 @@ one and they all control the same session.
 | LB / RB | Previous / next track |
 | D-pad or left stick | Move |
 | Right stick | The track's filter: up and down opens and closes it, across adds resonance |
-| Click left / right stick | Undo / redo |
+| Click left / right stick | Undo / redo (on Scenes and Jam the right stick has its own job) |
 
 The bottom of the screen always shows what the other buttons do.
 
 - **Scenes** is the whole song as a grid. **A** plays a scene, coming in at the next bar. **X** mutes a
   track, **Y** copies a scene to the next free one, holding **B** clears. On a scene's number, **X** sets how
-  many times the song plays it.
+  many times the song plays it. Click the right stick to switch **Start** between looping one **Scene** and
+  playing the whole **Song**, scene after scene. Playing a scene with **A** goes back to **Scene**.
 - **Steps** writes patterns. On drums, hold **A** and move to paint hits. On other tracks every row is in
   key: hold **A** and move across to stretch a note, or up and down to change it. **X** steps through
   normal, accent and quiet. **Y** rolls a new pattern that suits the track.
 - **Jam** turns the D-pad and face buttons into eight pads, always in key. Click the right stick to
   record into the pattern as it loops. The left stick changes octave, or reaches the other drum pads.
-- **Sound** picks from over 100 sounds and shapes them, with dirt, echo, reverb and **Duck**, which
+- **Sound** picks from over 1,000 sounds and shapes them, with dirt, echo, reverb and **Duck**, which
   pumps the track against the kick.
-- **Mix** is levels, pan, mute and solo.
+- **Mix** has levels, pan, mute and solo. Press **B** for **Huge**. It balances bass and treble as
+  you play, raises quiet passages and reins in loud ones. The peak limiter stays on in both modes.
+  Your song remembers the switch and it applies to WAV exports too.
+
+## Play a long lead over a short beat
+
+Select the lead in **Steps**, press **Back** and move left or right on the row with the track name and **pattern**. Try eight bars. Leave the drums at one bar. Use **Edit bar** to jump to bar five and write an answer to the opening melody. With a mouse, use the **Length** and **Bar** arrows above the notes.
+
+Each track in each scene can run from 1 to 64 bars. Extending a hand-written part repeats its notes. Shortening it trims the end. The longest part sets the scene length, including empty bars you leave for recording. Shorter parts loop independently and restart together at the scene boundary. For example, a three-bar phrase over an eight-bar lead plays twice and then plays its first two bars.
+
+## Find a groove and build a song
+
+![Groove browser](docs/screenshots/1-grooves.png)
+
+Click **Grooves** or press **Back**, **Down**, **A**. Start from Scenes for the whole scene or Steps for one track. **X** switches between them. Use **LB/RB** for families, **Up/Down** for styles and **Left/Right** for variations. Triggers jump eight variations. **Y** picks a surprise. Press **Start** to listen, **A** to keep it or **B** to go back.
+
+The 5,120 choices combine 80 original style templates with 64 rhythmic and melodic variations each. They use your sounds, key and tempo. The suggested tempo is a guide. Individual parts can repeat across variations. Rhythmic references include [UK garage](https://www.musicradar.com/how-to/uk-garage-tutorial), [Amapiano](https://articles.roland.com/production-hacks-creating-amapiano-tracks/) and [jungle and drum and bass](https://www.musicradar.com/how-to/program-6-different-jungle-6-dnb-grooves).
+
+In Scenes, copy a groove with **Y**. Move to the top of a column and press **Up** again to cycle its section, or click the section label. Try a **Breakdown**, **Build** and **Drop** in successive columns. Generated parts adapt to the section and keep their lengths. Editing notes by hand protects that part from further section changes. Applying another groove replaces notes in the selected scope.
+
+## Try it from the couch
+
+On **Sound**, move up to the sound name. **X/Y** switch banks. Hold **A** while moving left or
+right to listen, or hold **A** and tap **LB/RB** to skip 16 sounds. **B** picks a surprise from
+the same bank and keeps your notes. Click the left stick to undo a sound change.
+
+- Try **Pulse 16** on Drums or Perc. Hold **A** and move up or down to hear each part.
+  **Bounce** changes how far the pitch drops and **Clang** adds a metallic edge.
+- On any melodic track try **Pocket FM** for plucks, **Strings** for swelling chords or **Wub Bass**
+  for a moving bassline. Hold a long bass note and adjust **Wub speed** to hear the rhythm change.
+  Each new bank includes 256 variations generated from 16 families and 16 playing styles.
+- Open **Back → Theme** and use left or right to switch between Kush, Ice Station, Solar Flare,
+  After Hours, or Astral. The choice stays with the app.
+- **Back → Tuning** changes the pitch of the song’s melodic instruments. Start at the default
+  440 Hz and tap left twice for 432 Hz. Left and right cycle through 415, 424, 432, 436,
+  440, 442, 444 and 448 Hz. Lower settings make the same notes sound a little deeper.
+  Drums, breaks, note positions and tempo stay the same. Tuning is saved per song and applies
+  to the live keys and the WAV export.
+
+![Astral theme](docs/screenshots/11-astral.png)
+
+### Break slicer
+
+Select Drums or Perc, then **Back → Break slicer**. Try the built-in break or choose a file from
+Music, Music/Kush or Downloads. Use left and right on Start and Length. Press **X** to listen before cutting. Hold **LB** for fine
+adjustments or **RB** on Start to jump ten seconds. Select **Cut into 16 pads** to replace the
+track's kit across your song and write the current scene's pattern. The cuts are equal in time.
+Kush adjusts pitch to fit one bar at the current tempo, up to two octaves either way.
+
+Press **Start** to listen, **Y** on Steps to remix and **L3** to undo. Jam plays slices 1–8,
+then 9–16 when you move the left stick right from the centre octave. Cuts are stored in
+Music/Kush/Slices. Keep that folder if you want to switch kits and undo back to your break.
+
+### YouTube and MIDI
+
+For audio you own or have permission to use, choose **Back → Import YouTube audio**.
+Copy a YouTube link before opening the screen or type the video ID using the D-pad and **A**.
+**X** deletes a character and **Y** imports. Kush saves a WAV under Music/Kush. Stay in the menu
+on a drum track to open the slicer when it finishes. Public videos up to 20 minutes are supported,
+with a 150 MB download limit. Access restrictions or site changes can prevent downloads.
+
+The importer calls yt-dlp and FFmpeg. Install them on the system or use a local Python environment
+for yt-dlp with FFmpeg and Node on the system. From the project root run
+`python3 -m venv build/youtube` and `build/youtube/bin/python -m pip install -U yt-dlp yt-dlp-ejs`.
+The local environment is for the app in this checkout's build folder.
+
+On macOS choose **Back → Pair Bluetooth MIDI** and connect in the system panel. That panel may
+need a mouse. Select the paired device under **MIDI keyboard** with left or right. USB MIDI
+works too. Play the selected track, or click the right stick in Jam to record the pitch and
+velocity you play. Drums use MIDI notes 48–63. Select Off to disconnect.
 
 In the menu, **Play** switches between looping one scene and playing the whole song. **Feel the kick**
 rumbles the controller on every kick drum.
@@ -84,7 +178,7 @@ To bring in engine fixes from Hachi: `git fetch hachi && git merge hachi/main`, 
 
 - Record your own samples (the engine can; Kush keeps inputs closed so Bluetooth headphones stay in stereo)
 - Record filter sweeps into the pattern
-- More drum kits, a hand-made icon, Windows and Linux builds
+- More drum kits, Windows and Linux builds
 - The bootable USB version in `Linux/usb` still builds Hachi. Pointed at Kush, it would make any PC a groovebox.
 
 ## Third-party code

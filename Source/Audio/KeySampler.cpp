@@ -86,6 +86,8 @@ KeySampler::KeySampler(te::PluginCreationInfo info) : EffectPlugin(info)
 {
     factoryBanks(); // Decode once, before the audio callback can play a voice.
     sound = addChoice("soundBank", "Sound", soundChoices(), 0, "Sample");
+    concertA = addKnob("concertA", "Tuning", { 400.f, 480.f, 1.f }, 440.f,
+                       [](float v) { return juce::String(v, 0) + " Hz"; }, "Tuning");
     root      = addKnob("root", "Root", { 0.0f, 127.0f, 1.0f }, 60.0f,
                         [](float v) { return juce::MidiMessage::getMidiNoteName(juce::roundToInt(v), true, true, 4); }, "Sample");
     fine      = addKnob("fine", "Fine", { -100.0f, 100.0f, 1.0f }, 0.0f, [](float v) { return signedText(v, 0, " ct"); }, "Sample");
@@ -324,6 +326,7 @@ void KeySampler::render(Voice& v, float* l, float* r, int n)
     const int length = s.audio.getNumSamples();
     const bool stereo = s.audio.getNumChannels() > 1;
     const bool looping = isOn(*loop);
+    const double increment = v.step * (concertA->getCurrentValue() / 440.0);
     const double loopFrom = juce::jmin((double) loopStart->getCurrentValue() * length, length - 64.0);
     const double loopLength = length - loopFrom;
     // Loops crossfade over 20 ms (or a quarter of the loop), so the seam doesn't click.
@@ -351,7 +354,7 @@ void KeySampler::render(Voice& v, float* l, float* r, int n)
         const float e = v.env.getNextSample() * v.gain;
         l[i] += v.tilt[0].process(a) * e;
         r[i] += v.tilt[1].process(b) * e;
-        v.pos += v.step;
+        v.pos += increment;
     }
 }
 

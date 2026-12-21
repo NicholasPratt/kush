@@ -250,6 +250,7 @@ LimiterEffect::LimiterEffect(te::PluginCreationInfo info) : EffectPlugin(info)
     gain     = addKnob("gain", "Gain", { 0.0f, 24.0f, 0.1f }, 0.0f, dbText, "Limit");
     ceiling  = addKnob("ceiling", "Ceiling", { -12.0f, 0.0f, 0.1f }, -0.3f, dbText, "Limit");
     release  = addKnob("release", "Release", skewed(1.0f, 1000.0f, 80.0f, 1.0f), 80.0f, msText, "Limit");
+    huge = addToggle("huge", "Huge", false, "Limit");
     truePeak = addToggle("truePeak", "True Peak", true, "Limit");
 }
 
@@ -283,6 +284,7 @@ void LimiterEffect::initialise(const te::PluginInitialisationInfo& info)
 
 void LimiterEffect::reset()
 {
+    masterShape.prepare((float) sampleRate);
     delay.clear();
     std::fill(smoothing.begin(), smoothing.end(), 1.0f);
     smoothSum = (double) smoothing.size();
@@ -308,17 +310,21 @@ void LimiterEffect::applyToBuffer(const te::PluginRenderContext& fc)
     const float limit = juce::Decibels::decibelsToGain(ceiling->getCurrentValue());
     const float releaseCoef = coefficient(release->getCurrentValue(), sampleRate);
     const bool interSample = isOn(*truePeak);
+    const bool enhance = active && isOn(*huge);
     const int capacity = (int) wanted.size();   // ring for the sliding minimum: lookahead + 2
     float lowest = 1.0f;
 
     int smoothPosition = (int) (sampleIndex % smoothing.size());
     for (int i = 0; i < fc.bufferNumSamples; ++i)
     {
-        float in[2];
+        float in[2] {};
+        for (int ch = 0; ch < channels; ++ch)
+            in[ch] = b.getSample(ch, fc.bufferStartSample + i);
+        if (enhance || masterShape.mix > 0)
+            masterShape.process(in, channels, enhance);
         float peak = 0.0f;
         for (int ch = 0; ch < channels; ++ch)
         {
-            in[ch] = b.getSample(ch, fc.bufferStartSample + i);
             const float x = in[ch] * inputGain;
             peak = juce::jmax(peak, std::abs(x));
             auto& h = history[ch];

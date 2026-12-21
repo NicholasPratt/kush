@@ -1,7 +1,12 @@
+#include "../Source/Kush/GrooveLibrary.h"
+#include <set>
+#include "../Source/Kush/TitleLandscape.h"
+#include "../Source/Kush/CouchView.h"
 #include "../Source/Kush/Session.h"
 #include "../Source/Kush/Couch.h"
 #include "../Source/Audio/DrumSampler.h"
 #include "../Source/Audio/AnalogSynth.h"
+#include "../Source/Audio/HugeMaster.h"
 #include "../Source/Model/AppIdentity.h"
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
@@ -78,6 +83,10 @@ struct GrooveTests : juce::UnitTest
         beginTest("A groove survives saving, and damage");
         auto g = starterGroove();
         g.swing = 30;
+        g.concertA = 432;
+        auto old = g.toTree();
+        old.removeProperty("concertA", nullptr);
+        expectEquals(Groove::fromTree(old).concertA, 440);
         g.scenes[3].repeats = 4;
         g.scenes[3].patterns[5].setSteps(128);
         g.scenes[3].patterns[5].add({ 100, 9, 72, 33 });
@@ -88,6 +97,53 @@ struct GrooveTests : juce::UnitTest
         const auto fixed = Groove::fromTree(broken);
         expectEquals(fixed.key.root, 11);
         expectEquals((int) fixed.scenes[0].patterns[0].notes.size(), 1);
+
+        beginTest("Library variations are distinct MIDI and all eight parts stay in range");
+        const auto base = starterGroove();
+        std::set<std::vector<int>> fingerprints;
+        bool valid = true;
+        for (int id = 0; id < Library::size; ++id)
+        {
+            const auto scene = Library::arrange(base, 0, id, -1);
+            std::vector<int> print;
+            for (int t = 0; t < kTracks; ++t)
+            {
+                const auto& part = scene.patterns[(size_t) t];
+                print.push_back(-1);
+                for (const auto& n : part.notes)
+                {
+                    valid &= n.step >= 0 && n.length > 0 && n.step + n.length <= part.steps;
+                    valid &= t < 2 ? juce::isPositiveAndBelow(n.pitch - kFirstDrumNote, kDrumRows) : base.key.contains(n.pitch);
+                    print.push_back(n.step * 128 + n.pitch);
+                }
+            }
+            fingerprints.insert(std::move(print));
+        }
+        expect(valid);
+        expectEquals((int) fingerprints.size(), Library::size);
+        beginTest("Sections revoice linked parts and leave hand edits alone");
+        auto tune = base;
+        tune.scenes[0] = Library::arrange(base, 0, 60 * Library::variations, -1);
+        auto& parts = tune.scenes[0].patterns;
+        expect(parts[0].at(4, kFirstDrumNote) == nullptr, "2-step skips the second kick");
+        expect(parts[0].feel > 0);
+        parts[5].add({ 2, 3, 69, 115 });
+        const auto manual = parts[5];
+        Library::setSection(tune, 0, Section::Breakdown);
+        expect(parts[0].notes.empty() && parts[2].notes.empty() && !parts[6].notes.empty());
+        Library::setSection(tune, 0, Section::Build);
+        expect(parts[0].at(parts[0].steps - 2, kFirstDrumNote + 1) != nullptr);
+        Library::setSection(tune, 0, Section::Drop);
+        expect(parts[0].at(0, kFirstDrumNote + 9) != nullptr);
+        expect(parts[5] == manual);
+        parts[0] = Library::pattern(12, 0, tune.key, Section::Drop, 1, true);
+        parts[5] = Library::pattern(12, 5, tune.key, Section::Drop, 19, true);
+        tune.scenes[0] = Library::arrange(tune, 0, 24, -1);
+        changeKey(tune, { 3, 1 });
+        Library::setSection(tune, 0, Section::Build);
+        expect(parts[0].steps == 16 && parts[5].steps == 19 * 16);
+        expect(parts[5] == Library::pattern(24, 5, tune.key, Section::Build, 19, true));
+        expect(Groove::fromTree(tune.toTree()) == tune);
 
         beginTest("Roll one is always in key, in range and never empty");
         juce::Random random(4);
@@ -164,6 +220,11 @@ struct SessionTests : juce::UnitTest
         expect(s.redo());
         expectEquals(notesIn(s, 0, 0), 11);
 
+        beginTest("A 1-bar beat supports recording a blank 19-bar lead");
+        s.edit([](Groove& g) { g.scenes[0].patterns[5].setSteps(19 * 16); });
+        expectEquals(notesIn(s, 0, 0), 11 * 19);
+        expectEquals(s.getGroove().scenes[0].patterns[5].steps, 304);
+        expect(s.undo());
         beginTest("Undo brings a track's sound back");
         s.setSound(2, *findSound("Upright Piano"));
         expectEquals(s.getEngine().getInstrument(2)->getName(), juce::String("Sampler"));
@@ -184,6 +245,11 @@ struct SessionTests : juce::UnitTest
             }
 
         beginTest("Songs save and open again");
+        s.toggleHuge();
+        s.edit([](Groove& g) { g.concertA = 432; });
+        s.setSound(7, *findSound("Upright Piano"));
+        s.setSound(0, *findSound("Basement Pressure"));
+        s.setSound(2, *findSound("Velvet Snap Wub"));
         s.edit([](Groove& g) { g.scenes[2].patterns[4].add({ 3, 2, 60, 80 }); g.scenes[2].repeats = 2; });
         s.setBpm(141);
         s.setVolume(3, -20);
@@ -199,6 +265,11 @@ struct SessionTests : juce::UnitTest
         expectEquals((int) songs.size(), 1);
         expect(s.open(songs[0], error), error);
         expect(s.getGroove() == before);
+        expect(s.hugeEnabled());
+        for (int track : { 2, 4, 7 })
+            expectEquals(s.getEngine().getInstrument(track)->getAutomatableParameterByID("concertA")->getCurrentValue(), 432.f);
+        expectEquals(s.getMacros(0, 0)[2].name, juce::String("Bounce"));
+        expectEquals(s.getMacros(2, 0)[3].name, juce::String("Wub speed"));
         expectEquals(s.getName(), name);
         expectWithinAbsoluteError(s.getBpm(), 141.0, 0.001);
         expectWithinAbsoluteError(s.mixer(3).volumeDb.load(), -20.0f, 0.1f);
@@ -238,6 +309,51 @@ struct ExportTests : juce::UnitTest
         s.edit([](Groove& g) { for (auto& scene : g.scenes) scene = {}; });
         expect(!s.exportSong(file, error));
         expect(error.isNotEmpty());
+
+        beginTest("The new sounds render through Huge in separate bars");
+        s.toggleHuge();
+        const char* patches[] { "Basement Pressure", "Tunnel Bass", "Velvet Glow Strings", "Velvet Snap Wub" };
+        for (int i = 0; i < 4; ++i)
+        {
+            const int track = i ? i + 1 : 0;
+            s.setSound(track, *findSound(patches[i]));
+            s.edit([&](Groove& g) { g.scenes[(size_t) i].patterns[(size_t) track].add({ 0, 6, i ? 45 : 48, 127 }); });
+        }
+        expect(s.exportSong(file, error), error);
+        for (int i = 0; i < 4; ++i)
+        {
+            const float peak = peakOf(file, i * 2., 1.);
+            logMessage(juce::String(patches[i]) + " peak " + juce::String(peak));
+            expect(peak > .01f && peak < .9f, patches[i]);
+        }
+
+        beginTest("Exported A4 follows the song tuning");
+        s.toggleHuge();
+        s.edit([](Groove& g)
+        {
+            for (auto& scene : g.scenes) scene = {};
+            g.concertA = 432;
+            g.scenes[0].patterns[2].add({ 0, 16, 69, 110 });
+        });
+        s.setSound(2, *findSound("Tunnel Bass"));
+        s.getMacros(2, 0)[2].set(0.f); // unmodulated sine
+        expect(s.exportSong(file, error), error);
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+        expect(reader != nullptr);
+        if (reader)
+        {
+            const int count = (int) reader->sampleRate;
+            juce::AudioBuffer<float> audio(2, count);
+            expect(reader->read(&audio, 0, count, count / 4, true, true));
+            const auto* samples = audio.getReadPointer(0);
+            int cycles = 0;
+            for (int i = 1; i < count; ++i)
+                if (samples[i - 1] <= 0 && samples[i] > 0) ++cycles;
+            logMessage("A4 measured at " + juce::String(cycles) + " Hz");
+            expect(std::abs(cycles - 432) <= 1);
+        }
     }
 };
 static ExportTests exportTests;
@@ -247,6 +363,23 @@ struct LoudnessTests : juce::UnitTest
     LoudnessTests() : UnitTest("Track sounds", "Loudness") {}
     void runTest() override
     {
+        beginTest("Huge lifts quiet audio, tames loud audio and leaves silence alone");
+        for (const float level : { 0.f, .05f, .85f })
+        {
+            HugeMaster shape;
+            shape.prepare(48000);
+            float peak = 0;
+            for (int i = 0; i < 144000; ++i)
+            {
+                const float sample = level * std::sin(.013f * (float) i);
+                float pair[] { sample, sample };
+                shape.process(pair, 2, true);
+                if (i > 120000) peak = std::max(peak, std::abs(pair[0]));
+            }
+            logMessage(juce::String(level) + " -> " + juce::String(peak));
+            expect(level == 0.f ? peak < .00001f : level < .1f ? peak > .1f : peak < .6f);
+        }
+
         beginTest("Each track of a new song is heard, at a sensible level");
         Session s;
         s.setBpm(200);
@@ -334,6 +467,118 @@ struct PlaybackTests : juce::UnitTest
 };
 static PlaybackTests playbackTests;
 
+namespace Kush
+{
+    struct TitleTests : juce::UnitTest
+    {
+        TitleTests() : UnitTest("Opening animation", "Couch") {}
+        void runTest() override
+        {
+            beginTest("Title loops indefinitely and consumes the first Start press");
+            CouchView view;
+            const auto frame = [&](double time)
+            {
+                view.titleTime = time;
+                return view.createComponentSnapshot(view.getLocalBounds());
+            };
+            view.snapshotHour = 12;
+            auto first = frame(0), next = frame(12), loop = frame(48);
+            expect(first.getPixelAt(420, 70) != next.getPixelAt(420, 70));
+            expect(first.getPixelAt(420, 70) == loop.getPixelAt(420, 70));
+            view.snapshotHour = 23;
+            auto night = frame(48);
+            expect(first.getPixelAt(100, 630) != night.getPixelAt(100, 630));
+            expectEquals(TitleLandscape::daylight(0), 0.f);
+            expectEquals(TitleLandscape::daylight(7), .5f);
+            expectEquals(TitleLandscape::daylight(12), 1.f);
+            expectEquals(TitleLandscape::daylight(18), .5f);
+            expectEquals(TitleLandscape::daylight(23), 0.f);
+            expect(view.title != nullptr);
+            int toggles = 0;
+            view.getCouch().onToggleFullScreen = [&] { ++toggles; };
+            view.routeButton(Button::Y, true);
+            view.routeButton(Button::Y, false);
+            view.pointerDown({ 1100, 49 }, false);
+            expectEquals(toggles, 2);
+            expect(view.title != nullptr);
+            view.routeButton(Button::Start, true);
+            view.routeButton(Button::Start, false);
+            expect(view.title == nullptr && !view.getSession().isPlaying());
+
+            beginTest("Mouse navigation, dragging and release in a letterboxed window");
+            view.setSize(960, 720);
+            auto& c = view.getCouch();
+            auto& s = view.getSession();
+            s.getEngine().getMaster().volumeDb = -60.f;
+            const auto click = [&](float x, float y, bool right = false)
+            {
+                frame(0);
+                view.pointerDown({ x * .75f, y * .75f + 90 }, right);
+                view.releasePointer();
+            };
+            const auto press = [&](float x, float y)
+            {
+                frame(0);
+                view.pointerDown({ x * .75f, y * .75f + 90 }, false);
+            };
+            const auto clickSwitch = [&](bool song)
+            {
+                frame(0);
+                const auto& t = view.targets[view.targets.size() - (song ? 1 : 2)];
+                click(t.bounds.getCentreX(), t.bounds.getCentreY());
+            };
+            clickSwitch(true);
+            expect(s.isSongMode());
+            clickSwitch(true);
+            expect(s.isSongMode(), "clicking the chosen half changes nothing");
+            clickSwitch(false);
+            expect(!s.isSongMode());
+            click(90, 316);
+            expectEquals(c.track(), 2);
+            click(90, 185);
+            expectEquals(c.track(), 0);
+            click(600, 50);
+            expect(c.page() == Couch::Page::Steps);
+            press(265, 610);
+            if (view.drag) view.drag({ 396, 610 });
+            else expect(false, "drum grid starts a stroke");
+            view.releasePointer();
+            const auto& pattern = s.getGroove().scenes[0].patterns[0];
+            for (int i = 1; i <= 3; ++i) expect(pattern.at(i, kFirstDrumNote) != nullptr);
+            click(700, 50);
+            expect(c.page() == Couch::Page::Jam);
+            press(1078, 399);
+            expect(c.isJamPadDown(7));
+            view.releasePointer();
+            expect(!c.isJamPadDown(7));
+            click(800, 50);
+            expect(c.page() == Couch::Page::Sound);
+            press(300, 250);
+            if (view.drag) view.drag({ 440, 250 });
+            else expect(false, "sound slider starts a drag");
+            view.releasePointer();
+            expect(s.getMacros(0, 0)[0].get() > .7f);
+            click(900, 50);
+            expect(c.page() == Couch::Page::Mix);
+            click(190, 594);
+            expect(s.hugeEnabled());
+            click(268, 300);
+            expectEquals(c.track(), 1);
+            expect(s.mixer(1).volumeDb.load() < -16.f);
+            click(1190, 676);
+            expect(c.isMenuOpen());
+            const auto bpm = s.getBpm();
+            click(933, 174);
+            expectEquals(s.getBpm(), bpm + 1);
+            click(346, 174);
+            expectEquals(s.getBpm(), bpm);
+            click(190, 594);
+            expect(!c.isMenuOpen() && s.hugeEnabled(), "outside click closes menu without touching the mix");
+        }
+    };
+    static TitleTests titleTests;
+}
+
 struct CouchTests : juce::UnitTest
 {
     CouchTests() : UnitTest("Couch", "Couch") {}
@@ -346,6 +591,93 @@ struct CouchTests : juce::UnitTest
         s.getEngine().getMaster().volumeDb = -60.0f;   // it previews notes out loud
         Couch c(s);
         const auto pattern = [&](int track) -> const Pattern& { return s.getGroove().scenes[(size_t) s.getScene()].patterns[(size_t) track]; };
+
+        beginTest("The Scenes page switches between one scene and the whole song");
+        tap(c, Button::R3);
+        expect(s.isSongMode() && !s.isPlaying());
+        tap(c, Button::R3);
+        expect(!s.isSongMode() && !s.canUndo());
+        tap(c, Button::R3);
+        tap(c, Button::A);
+        expect(!s.isSongMode(), "playing a scene goes back to scenes");
+
+        beginTest("Groove previews cancel cleanly and applying a scene is undoable");
+        const auto beforePreview = s.getGroove();
+        tap(c, Button::Back); tap(c, Button::Down); tap(c, Button::A);
+        tap(c, Button::RB); tap(c, Button::Right);
+        expect(s.getGroove() == beforePreview && !s.needsSaving());
+        expect(notesIn(s, 5, 0) > 0);
+        tap(c, Button::B);
+        expectEquals(notesIn(s, 5, 0), 0);
+        expect(!s.needsSaving() && !s.canUndo());
+        tap(c, Button::Back); tap(c, Button::Down); tap(c, Button::A);
+        tap(c, Button::A);
+        expect(pattern(5).preset >= 0);
+        tap(c, Button::L3);
+        expect(s.getGroove() == beforePreview);
+        beginTest("Controller tuning and undo keep the pattern intact");
+        const auto original = s.getGroove();
+        tap(c, Button::Back);
+        for (int i = 0; i < (int) c.menuItems().size() && c.menuItems()[(size_t) c.menuRow()].name != "Tuning"; ++i)
+            tap(c, Button::Down);
+        tap(c, Button::Left); tap(c, Button::Left);
+        expectEquals(s.getGroove().concertA, 432);
+        tap(c, Button::Back);
+        tap(c, Button::L3); tap(c, Button::L3);
+        expect(s.getGroove() == original);
+
+        beginTest("Controller-only kit browsing, surprise, pad preview and master switch");
+        tap(c, Button::LT);
+        tap(c, Button::B);
+        expect(s.hugeEnabled());
+        tap(c, Button::B);
+        expect(!s.hugeEnabled());
+        tap(c, Button::LT);
+        tap(c, Button::Y);
+        expectEquals(s.getGroove().tracks[0].sound, juce::String("Basement Pressure"));
+        const auto notesBefore = pattern(0);
+        tap(c, Button::B);
+        expect(s.getGroove().tracks[0].sound != "Basement Pressure" && pattern(0) == notesBefore);
+        c.button(Button::A, true);
+        tap(c, Button::Up);
+        expectEquals(c.cursorPitch(), kFirstDrumNote + 1);
+        tap(c, Button::Down);
+        c.button(Button::A, false);
+        tap(c, Button::RT);
+        tap(c, Button::RT);
+        s.newSong();
+
+        beginTest("Video links accept IDs and YouTube hosts only");
+        expectEquals(VideoImport::videoID("https://youtu.be/abcdEF_12-3?t=9"), juce::String("abcdEF_12-3"));
+        expectEquals(VideoImport::videoID("https://www.youtube.com/watch?v=abcdEF_12-3"), juce::String("abcdEF_12-3"));
+        expect(VideoImport::videoID("https://example.org/watch?v=abcdEF_12-3").isEmpty());
+        beginTest("Cut a break, remix it, undo and reopen with the audio");
+        tap(c, Button::Back);
+        for (int i = 0; i < (int) c.menuItems().size() && c.menuItems()[(size_t) c.menuRow()].name != "Break slicer"; ++i)
+            tap(c, Button::Down);
+        tap(c, Button::A);
+        expect(c.slicer() && c.slicer()->audio.getNumSamples() > 0);
+        tap(c, Button::Down);
+        tap(c, Button::A);
+        expect(c.isBreak());
+        expectEquals((int) pattern(0).notes.size(), 16);
+        tap(c, Button::Y);
+        tap(c, Button::L3);
+        tap(c, Button::L3);
+        expect(!c.isBreak());
+        tap(c, Button::R3);
+        expect(c.isBreak());
+        juce::String error;
+        expect(s.save(error), error);
+        const auto folder = Session::listSongs()[0];
+        s.newSong();
+        expect(s.open(folder, error), error);
+        if (auto* drums = dynamic_cast<DrumSampler*>(s.getEngine().getInstrument(0)))
+            for (int i = 0; i < 16; ++i)
+                expect(drums->getPadSample(i) && drums->getPadSample(i)->lengthSeconds() < .3);
+        else expect(false);
+        s.newSong();
+        tap(c, Button::LT);
 
         beginTest("Drum steps: place, accent, paint, remove, undo");
         tap(c, Button::RT);
@@ -494,6 +826,14 @@ struct JamTests : juce::UnitTest
         expectEquals(notes()[0].step, 0);
         tap(Button::L3);
         expectEquals((int) notes().size(), 1, "undo takes back one note");
+        beginTest("Keyboard recording preserves pitch and touch");
+        c.midiNote(66, 73);
+        expect(c.midiDown(66));
+        c.releaseMidi();
+        expect(!c.midiDown(66));
+        expect(waitFor([&] { return std::any_of(notes().begin(), notes().end(), [](auto& n) {
+            return n.pitch == 66 && n.velocity == 73;
+        }); }, 1500, tick));
         s.stop();
     }
 };
@@ -567,6 +907,12 @@ static GamepadTests gamepadTests;
 int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    if (argc == 3 && juce::String(argv[1]) == "--snapshots")
+    {
+        auto folder = juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]);
+        writeSnapshots(folder);
+        return folder.getChildFile("10-slicer.png").getSize() > 0 ? 0 : 1;
+    }
     AppIdentity::testRoot() = juce::File::createTempFile("kush-tests");
     AppIdentity::testRoot().createDirectory();
 

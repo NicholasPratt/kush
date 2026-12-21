@@ -1,4 +1,5 @@
 #include "Groove.h"
+#include "GrooveLibrary.h"
 #include <algorithm>
 #include <utility>
 
@@ -10,10 +11,8 @@ namespace Kush
 
         int validSteps(int steps)
         {
-            for (const int s : { 16, 32, 64 })
-                if (steps <= s)
-                    return s;
-            return kMaxSteps;
+            const int bounded = juce::jlimit(kStepsPerBar, kMaxSteps, steps);
+            return ((bounded + kStepsPerBar - 1) / kStepsPerBar) * kStepsPerBar;
         }
     }
 
@@ -37,6 +36,7 @@ namespace Kush
     {
         if (!juce::isPositiveAndBelow(note.step, steps) || !juce::isPositiveAndBelow(note.pitch, 128))
             return;
+        preset = -1;
         note.length = juce::jlimit(1, steps - note.step, note.length);
         note.velocity = juce::jlimit(1, 127, note.velocity);
         const int end = note.step + note.length;
@@ -49,12 +49,15 @@ namespace Kush
 
     bool Pattern::remove(int step, int pitch)
     {
-        return std::erase_if(notes, [&](const Note& n) { return n.step == step && n.pitch == pitch; }) > 0;
+        const bool removed = std::erase_if(notes, [&](const Note& n) { return n.step == step && n.pitch == pitch; }) > 0;
+        if (removed) preset = -1;
+        return removed;
     }
 
     void Pattern::setSteps(int newSteps)
     {
         newSteps = validSteps(newSteps);
+        if (newSteps != steps) preset = -1;
         const auto old = notes;
         const int oldSteps = steps;
         steps = newSteps;
@@ -73,8 +76,7 @@ namespace Kush
     {
         int longest = kStepsPerBar;
         for (auto& p : patterns)
-            if (!p.notes.empty())
-                longest = std::max(longest, p.steps);
+            longest = std::max(longest, p.steps);
         return longest;
     }
 
@@ -99,12 +101,13 @@ namespace Kush
         tree.setProperty("version", 1, nullptr);
         tree.setProperty("keyRoot", key.root, nullptr);
         tree.setProperty("keyScale", key.scale, nullptr);
+        tree.setProperty("concertA", concertA, nullptr);
         tree.setProperty("swing", swing, nullptr);
         for (auto& t : tracks)
             tree.appendChild(juce::ValueTree("TRACKSOUND", { { "sound", t.sound }, { "drums", t.drums } }), nullptr);
         for (auto& s : scenes)
         {
-            juce::ValueTree scene("KUSHSCENE", { { "repeats", s.repeats } });
+            juce::ValueTree scene("KUSHSCENE", { { "repeats", s.repeats }, { "section", (int) s.section } });
             for (int t = 0; t < kTracks; ++t)
             {
                 auto& p = s.patterns[(size_t) t];
@@ -113,7 +116,7 @@ namespace Kush
                 juce::StringArray notes;
                 for (auto& n : p.notes)
                     notes.add(juce::String(n.step) + ":" + juce::String(n.length) + ":" + juce::String(n.pitch) + ":" + juce::String(n.velocity));
-                scene.appendChild(juce::ValueTree("PATTERN", { { "track", t }, { "steps", p.steps }, { "notes", notes.joinIntoString(" ") } }), nullptr);
+                scene.appendChild(juce::ValueTree("PATTERN", { { "track", t }, { "steps", p.steps }, { "fixedLength", p.fixedLength }, { "preset", p.preset }, { "feel", p.feel }, { "notes", notes.joinIntoString(" ") } }), nullptr);
             }
             tree.appendChild(scene, nullptr);
         }
@@ -127,6 +130,8 @@ namespace Kush
             return g;
         g.key.root = juce::jlimit(0, 11, (int) tree["keyRoot"]);
         g.key.scale = juce::jlimit(0, (int) Scales::all.size() - 1, (int) tree["keyScale"]);
+        const int hz = tree.getProperty("concertA", 440);
+        if (std::find(tunings.begin(), tunings.end(), hz) != tunings.end()) g.concertA = hz;
         g.swing = juce::jlimit(0, 66, (int) tree["swing"]);
         size_t track = 0, scene = 0;
         for (const auto child : tree)
@@ -136,6 +141,7 @@ namespace Kush
             else if (child.hasType("KUSHSCENE") && scene < g.scenes.size())
             {
                 auto& s = g.scenes[scene++];
+                s.section = (Section) juce::jlimit(0, kSections - 1, (int) child["section"]);
                 s.repeats = juce::jlimit(1, 16, (int) child["repeats"]);
                 for (const auto saved : child)
                 {
@@ -147,6 +153,9 @@ namespace Kush
                     for (auto& text : juce::StringArray::fromTokens(saved["notes"].toString(), " ", ""))
                         if (const auto v = juce::StringArray::fromTokens(text, ":", ""); v.size() == 4)
                             p.add({ v[0].getIntValue(), v[1].getIntValue(), v[2].getIntValue(), v[3].getIntValue() });
+                    p.fixedLength = saved.getProperty("fixedLength", false);
+                    p.preset = saved.getProperty("preset", -1);
+                    p.feel = juce::jlimit(0, 66, (int) saved["feel"]);
                 }
             }
         }
@@ -181,6 +190,12 @@ namespace Kush
                 if (!g.tracks[(size_t) t].drums)
                 {
                     auto& pattern = scene.patterns[(size_t) t];
+                    if (juce::isPositiveAndBelow(pattern.preset, Library::size))
+                    {
+                        pattern = Library::pattern(pattern.preset, t, key, scene.section,
+                                                   pattern.steps / kStepsPerBar, pattern.fixedLength);
+                        continue;
+                    }
                     for (auto& n : std::exchange(pattern.notes, {}))
                     {
                         n.pitch = juce::jlimit(0, 127, n.pitch + by);

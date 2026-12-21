@@ -129,7 +129,11 @@ file(GLOB KUSH_CORE_SOURCES CONFIGURE_DEPENDS
 list(REMOVE_ITEM KUSH_CORE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/Source/Kush/Main.cpp)
 add_library(kush_core STATIC ${KUSH_CORE_SOURCES})
 configure_hachi_target(kush_core)
-target_link_libraries(kush_core PRIVATE SDL3::SDL3-static)
+juce_add_binary_data(KushArtwork
+    HEADER_NAME KushArtwork.h
+    NAMESPACE KushArtwork
+    SOURCES Assets/Kush.png)
+target_link_libraries(kush_core PRIVATE SDL3::SDL3-static KushArtwork)
 target_compile_definitions(kush_core PRIVATE KUSH=1)
 # JUCE modules are source: compile them here only, and hand on what including them needs.
 target_compile_definitions(kush_core INTERFACE $<TARGET_PROPERTY:kush_core,COMPILE_DEFINITIONS>)
@@ -139,12 +143,13 @@ if(APPLE)
 endif()
 
 juce_add_gui_app(Kush
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Kush.png"
     PRODUCT_NAME "Kush"
     COMPANY_NAME "Kush"
     BUNDLE_ID "com.kushgroovebox.app"
     VERSION ${PROJECT_VERSION}
     BLUETOOTH_PERMISSION_ENABLED TRUE
-    BLUETOOTH_PERMISSION_TEXT "Kush uses Bluetooth to talk to wireless game controllers.")
+    BLUETOOTH_PERMISSION_TEXT "Kush uses Bluetooth to connect game controllers and MIDI keyboards.")
 target_sources(Kush PRIVATE Source/Kush/Main.cpp)
 target_link_libraries(Kush PRIVATE kush_core)
 target_compile_definitions(Kush PRIVATE
@@ -153,6 +158,8 @@ target_compile_definitions(Kush PRIVATE
 if(APPLE)
     add_custom_command(TARGET Kush POST_BUILD
         COMMAND codesign --force --deep --sign - --identifier com.kushgroovebox.app "$<TARGET_BUNDLE_DIR:Kush>"
+        # Finder and the Dock keep showing an old icon until the bundle's own date changes.
+        COMMAND ${CMAKE_COMMAND} -E touch "$<TARGET_BUNDLE_DIR:Kush>"
         COMMENT "Ad-hoc signing Kush.app")
 endif()
 
