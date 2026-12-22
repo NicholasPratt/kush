@@ -61,6 +61,7 @@ namespace Kush
         void paintJam(juce::Graphics&, Area);
         void paintSound(juce::Graphics&, Area);
         void paintMix(juce::Graphics&, Area);
+        void paintAuto(juce::Graphics&, Area);
         void paintMenu(juce::Graphics&);
         /** Draws a button as it looks on the controller, and returns how wide it was. */
         float paintButton(juce::Graphics&, Button, float x, float centreY, float size = 28.0f);

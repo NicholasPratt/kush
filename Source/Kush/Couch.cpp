@@ -15,7 +15,7 @@ namespace Kush
 
     const char* Couch::nameOf(Page p)
     {
-        static const char* names[kPages] { "Scenes", "Steps", "Jam", "Sound", "Mix" };
+        static const char* names[kPages] { "Scenes", "Steps", "Jam", "Sound", "Mix", "Auto" };
         return names[(size_t) p];
     }
 
@@ -240,6 +240,7 @@ namespace Kush
             case Page::Steps:  return pressSteps(b);
             case Page::Sound:  return pressSound(b);
             case Page::Mix:    return pressMix(b);
+            case Page::Auto:   return pressAuto(b);
             case Page::Jam:    break;
         }
     }
@@ -406,8 +407,158 @@ namespace Kush
                 if (dy != 0)
                     session.setVolume(currentTrack, session.mixer(currentTrack).volumeDb.load() + (float) dy);
                 break;
+            case Page::Auto:
+            {
+                autoCursor = juce::jlimit(0, kAxes - 1, autoCursor - dy);
+                if (dx == 0) break;
+                if (!advanced)
+                {
+                    say("Goblin Mode lets you choose what each stick moves");
+                    break;
+                }
+                // Goblin Mode: any control of the track, or of the selected pad.
+                const auto controls = session.automatable(currentTrack, drumRow);
+                if (controls.empty()) break;
+                const auto now = axisControl(autoCursor);
+                int at = 0;
+                for (int i = 0; i < (int) controls.size(); ++i)
+                    if (controls[(size_t) i].name == now) at = i;
+                commitTake();
+                chosenAxes[(size_t) currentTrack][(size_t) autoCursor] = controls[(size_t) wrap(at + dx, (int) controls.size())].name;
+                break;
+            }
             case Page::Jam:
                 break;
+        }
+    }
+
+    //==============================================================================
+    const char* Couch::axisName(int axis)
+    {
+        static const char* names[kAxes] { "Left stick  /  across", "Left stick  /  up and down", "Right stick  /  across", "Right stick  /  up and down" };
+        return names[(size_t) juce::jlimit(0, kAxes - 1, axis)];
+    }
+
+    juce::String Couch::axisControl(int axis)
+    {
+        const auto controls = session.automatable(currentTrack, drumRow);
+        const auto has = [&](const juce::String& name)
+        {
+            return std::any_of(controls.begin(), controls.end(), [&](auto& m) { return m.name == name; });
+        };
+        if (const auto& chosen = chosenAxes[(size_t) currentTrack][(size_t) axis]; advanced && has(chosen))
+            return chosen;
+        // What gets automated most: the filter and its bite on the right stick, echo and reverb on the left.
+        // Instruments without a filter of their own sweep the channel's cuts.
+        const bool synth = has("Brightness");
+        const char* defaults[kAxes] { "Reverb", "Echo", synth ? "Bite" : "Low cut", synth ? "Brightness" : "High cut" };
+        return has(defaults[axis]) ? juce::String(defaults[axis]) : juce::String();
+    }
+
+    float Couch::stickPush(int axis) const
+    {
+        const float pushes[kAxes] { lastSticks.leftX, lastSticks.leftY, lastSticks.rightX, lastSticks.rightY };
+        return pushes[(size_t) juce::jlimit(0, kAxes - 1, axis)];
+    }
+
+    void Couch::pressAuto(Button b)
+    {
+        if (b == Button::A) return pressSound(Button::A);   // hold to hear
+        if (b == Button::Y)
+        {
+            armed = !armed;
+            moves.joined = false;
+            if (!armed)
+            {
+                commitTake();
+                return say("Automation recording off");
+            }
+            return say(session.isPlaying() ? "Recording: move a stick as the scene plays" : "Armed: press Start, then move a stick");
+        }
+        if (b == Button::X)
+        {
+            commitTake();
+            const auto name = axisControl(autoCursor);
+            const int slot = autoScene();
+            if (!session.getGroove().scenes[(size_t) slot].patterns[(size_t) currentTrack].automation.count(name))
+                return say("Nothing recorded for " + name);
+            session.edit([&](Groove& g) { g.scenes[(size_t) slot].patterns[(size_t) currentTrack].automation.erase(name); });
+            say("Cleared " + name + " in scene " + juce::String(slot + 1));
+        }
+    }
+
+    void Couch::commitTake()
+    {
+        if (moves.lanes.empty() || moves.scene < 0) return;
+        session.edit([&](Groove& g)
+        {
+            auto& p = g.scenes[(size_t) moves.scene].patterns[(size_t) moves.track];
+            for (auto& [name, lane] : moves.lanes)
+            {
+                auto& into = p.automation[name];
+                into.resize((size_t) p.steps, -1.f);
+                for (int i = 0; i < juce::jmin(p.steps, (int) lane.size()); ++i)
+                    if (lane[(size_t) i] >= 0)   // in thousandths, as the song file keeps them
+                        into[(size_t) i] = (float) juce::roundToInt(lane[(size_t) i] * 1000.f) / 1000.f;
+            }
+        }, moves.joined);
+        moves.joined = true;
+        moves.lanes.clear();
+        moves.lastStep = -1;
+    }
+
+    void Couch::tickAutomation(double seconds, const Sticks& sticks)
+    {
+        lastSticks = sticks;
+        const bool onPage = currentPage == Page::Auto && !menuOpen;
+        const auto pos = session.position();
+        const bool playing = session.isPlaying() && pos.step >= 0;
+        const auto& groove = session.getGroove();
+        juce::StringArray held;
+
+        // The sticks move their controls: further and faster the more they're pushed, and they stay where they're left.
+        for (int a = 0; a < kAxes; ++a)
+        {
+            const float push = onPage ? stickPush(a) : 0.f;
+            touchedFor[(size_t) a] = std::abs(push) > 0 ? .2 : juce::jmax(0.0, touchedFor[(size_t) a] - seconds);
+            if (touchedFor[(size_t) a] <= 0) continue;
+            const auto name = axisControl(a);
+            auto control = session.control(currentTrack, name);
+            if (!control) continue;
+            held.add(name);
+            const float value = juce::jlimit(0.f, 1.f, control->get() + push * (float) seconds * .9f);
+            if (std::abs(push) > 0) control->set(value);
+            if (!armed || !playing) continue;
+
+            // Recording: write the value into each step the playhead passes while the stick is held.
+            const int steps = groove.scenes[(size_t) pos.scene].patterns[(size_t) currentTrack].steps;
+            const int now = (int) std::fmod(pos.step, (double) steps);
+            if (moves.scene != pos.scene || moves.track != currentTrack || (moves.lastStep >= 0 && now < moves.lastStep))
+                commitTake();   // a new pass of the loop, or another scene: write what's held so far
+            moves.scene = pos.scene;
+            moves.track = currentTrack;
+            auto& lane = moves.lanes[name];
+            lane.resize((size_t) steps, -1.f);
+            for (int i = moves.lastStep >= 0 && moves.lastStep < now ? moves.lastStep + 1 : now; i <= now; ++i)
+                lane[(size_t) i] = value;
+        }
+        if (!moves.lanes.empty())
+        {
+            if (held.isEmpty() || !playing || !onPage || !armed) commitTake();
+            else moves.lastStep = (int) std::fmod(pos.step, (double) groove.scenes[(size_t) moves.scene].patterns[(size_t) moves.track].steps);
+        }
+
+        // Playback: every track follows its recorded moves, except a control a stick is moving right now.
+        if (!playing) return;
+        for (int t = 0; t < kTracks; ++t)
+        {
+            const auto& p = groove.scenes[(size_t) pos.scene].patterns[(size_t) t];
+            if (p.automation.empty()) continue;
+            const double at = std::fmod(pos.step, (double) p.steps);
+            for (auto& [name, lane] : p.automation)
+                if (t != currentTrack || !held.contains(name))
+                    if (const float v = p.automated(name, at); v >= 0)
+                        session.automate(t, name, v);
         }
     }
 
@@ -1576,7 +1727,8 @@ namespace Kush
 
         // The left stick is a D-pad everywhere else.
         int direction = -1;
-        if (!jamming)
+        const bool automating = currentPage == Page::Auto && !menuOpen;
+        if (!jamming && !automating)
         {
             const bool across = std::abs(sticks.leftX) > std::abs(sticks.leftY);
             const float push = across ? sticks.leftX : sticks.leftY;
@@ -1602,7 +1754,8 @@ namespace Kush
         if (clearing && (clearHeld += seconds) >= kClearSeconds)
             clearHeldThing();
 
-        if (!menuOpen) session.sweepFilter(currentTrack, sticks.rightY * (float) seconds * 0.8f, sticks.rightX * (float) seconds * 0.6f);
+        if (!menuOpen && !automating) session.sweepFilter(currentTrack, sticks.rightY * (float) seconds * 0.8f, sticks.rightX * (float) seconds * 0.6f);
+        tickAutomation(seconds, sticks);
         tickRecording(seconds);
         tickRumble();
         if (!browsing) tickSaving(seconds);
@@ -1686,6 +1839,10 @@ namespace Kush
                 if (macroRow == 0)
                     return { { Button::A, "Hold to hear" }, { Button::Down, "Shape" } };
                 return { { Button::Left, "Less" }, { Button::Right, "More" }, { Button::A, "Listen" }, { Button::B, "To zero" } };
+            case Page::Auto:
+                if (advanced)
+                    return { { Button::Up, "Stick" }, { Button::Left, "Control" }, { Button::Y, armed ? "Stop recording" : "Record" }, { Button::X, "Clear" }, { Button::A, "Hold to hear" } };
+                return { { Button::Up, "Stick" }, { Button::Y, armed ? "Stop recording" : "Record" }, { Button::X, "Clear" }, { Button::A, "Hold to hear" } };
             case Page::Mix:
                 if (voices && isDrums()) return { { Button::Up, "Voice" }, { Button::Left, "Less" }, { Button::Right, "More" }, { Button::A, "Next control" }, { Button::X, "Listen" }, { Button::B, "Tracks" } };
                 if (isDrums()) return { { Button::Up, "Level" }, { Button::X, "Mute" }, { Button::Y, "Solo" }, { Button::A, "Hold: pan" }, { Button::R3, "Drum mixer" } };

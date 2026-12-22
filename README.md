@@ -148,6 +148,22 @@ The 5,120 choices combine 80 original style templates with 64 rhythmic and melod
 
 In Scenes, copy a groove with **Y** on its column header. Move to the top of a column and press **Up** again to cycle its section, or click the section label. Try a **Breakdown**, **Build** and **Drop** in successive columns. Generated parts adapt to the section and keep their lengths. Editing notes by hand protects that part from further section changes. Applying another groove replaces notes in the selected scope.
 
+## Automation
+
+The **Auto** page, after Mix, puts the selected track's most-automated controls on the thumb sticks. The right stick
+moves the filter: **Brightness** up and down and **Bite** across on synths, or the channel's **High cut** and **Low cut**
+on drums, samplers and slicers. The left stick moves **Echo** up and down and **Reverb** across. Push further to move
+faster. Each control stays where you leave it, so you can play with a sound and hear the change straight away.
+
+Press **Y** to record, then **Start**. While the scene loops, whatever you move is written into that scene's part
+step by step, and plays back on every pass after you let go. Moving a stick over recorded moves replaces them as the
+playhead passes. **Y** again stops recording, and **L3** undoes the whole take. Up and down choose a stick, **X**
+clears what's recorded for it in this scene, and holding **A** plays the sound. Each scene keeps its own moves, so a
+breakdown can sweep while the drop stays open.
+
+In **Goblin Mode**, left and right choose what each stick direction moves: any control on the track's Sound page,
+including the deeper ones, or a single drum pad's controls such as **Pad 2 Tone**. Wizard Mode keeps the usual four.
+
 ## Try it from the couch
 
 **Sound** only shapes the sound; choose it, or change the slot's module, in the track menu. Hold **A** to hear it.

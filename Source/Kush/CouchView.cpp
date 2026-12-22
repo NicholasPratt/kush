@@ -614,6 +614,7 @@ namespace Kush
             case Couch::Page::Jam:    paintJam(g, page); break;
             case Couch::Page::Sound:  paintSound(g, page); break;
             case Couch::Page::Mix:    paintMix(g, page); break;
+            case Couch::Page::Auto:   paintAuto(g, page); break;
         }
         if (couch.isMenuOpen())
         {
@@ -746,7 +747,7 @@ namespace Kush
         for (int p = 0; p < Couch::kPages; ++p)
         {
             const bool here = p == (int) couch.page();
-            const Area tab { x, 28, 96, 44 };
+            const Area tab { x, 28, 80, 44 };
             targets.push_back({ tab, [this, p](Point, bool) { couch.turnPage(p - (int) couch.page()); } });
             if (here)
             {
@@ -759,8 +760,8 @@ namespace Kush
                 g.fillRoundedRectangle(tab, 12);
                 ModeGraphics::paintButtonSlime(g, tab, couch.isWizard(), kLeaf, reactor.clock, intensity, reactor.kickPulse, 12.0f, 3);
             }
-            text(g, Couch::nameOf((Couch::Page) p), tab, 21, here ? kBack : kDim, juce::Justification::centred, true);
-            x += 100;
+            text(g, Couch::nameOf((Couch::Page) p), tab, 20, here ? kBack : kDim, juce::Justification::centred, true);
+            x += 84;
         }
         paintButton(g, Button::RT, x + 6, 50);
 
@@ -1468,6 +1469,132 @@ namespace Kush
         }
     }
 
+    void CouchView::paintAuto(juce::Graphics& g, Area area)
+    {
+        const float intensity = couch.visualIntensity();
+        const int track = couch.track();
+        const auto colour = colourOf(track);
+        const auto& groove = session.getGroove();
+        const int slot = couch.autoScene();
+        const auto& pattern = groove.scenes[(size_t) slot].patterns[(size_t) track];
+        const auto pos = session.position();
+        const double playhead = session.isPlaying() && pos.scene == slot ? std::fmod(pos.step, (double) pattern.steps) : -1.0;
+
+        // The track, the scene, and whether moves are being recorded.
+        auto top = area.removeFromTop(92).reduced(0, 6);
+        g.setColour(kPanel);
+        g.fillRoundedRectangle(top, 16);
+        const auto& spec = kThemeSpecs[(size_t) juce::jlimit(0, (int) kThemeSpecs.size() - 1, couch.theme())];
+        ModeGraphics::paintGlintingBorder(g, top, 16.0f, couch.isWizard(), colour, juce::Colour(spec.prism),
+                                          reactor.clock, intensity, reactor.kickPulse, 1.7f, 0.42f);
+        paintButton(g, Button::LB, top.getX() + 18, top.getCentreY());
+        Icons::trackRole(g, { top.getX() + 60.0f, top.getCentreY() - 10.0f, 19.0f, 19.0f }, track, colour);
+        text(g, session.mixer(track).name, top.withTrimmedLeft(84).withWidth(150), 26, colour, juce::Justification::centredLeft, true);
+        paintButton(g, Button::RB, top.getX() + 240, top.getCentreY());
+        text(g, displayName(groove.tracks[(size_t) track].sound), top.withTrimmedLeft(280).withTrimmedBottom(34).withWidth(420), 28, kText, juce::Justification::centredLeft, true);
+        text(g, "Scene " + juce::String(slot + 1) + "   /   " + juce::String(pattern.steps / kStepsPerBar) + (pattern.steps > kStepsPerBar ? " bars" : " bar")
+                + (couch.isAdvanced() ? "   /   Left and right choose the control" : "   /   Goblin Mode chooses the controls"),
+             top.withTrimmedLeft(280).withTrimmedTop(46).withWidth(560), 18, kDim);
+        const bool rolling = couch.isAutoArmed() && session.isPlaying();
+        const auto state = couch.isAutoArmed() ? (rolling ? juce::String("Recording") : juce::String("Armed  /  Start to play")) : juce::String("Y to record");
+        const auto badge = top.withLeft(top.getRight() - 250).reduced(16, 18);
+        g.setColour(couch.isAutoArmed() ? kRecord.withAlpha(rolling ? .85f + .15f * reactor.kickPulse : .45f) : kCell);
+        g.fillRoundedRectangle(badge, 12);
+        text(g, state, badge, 20, couch.isAutoArmed() ? kText : kDim, juce::Justification::centred, true);
+        buttonTarget(badge, Button::Y);
+
+        // One row per stick direction: the stick, its control, the value, and the scene's recorded lane.
+        area.removeFromTop(6);
+        const float rowH = area.getHeight() / (float) Couch::kAxes;
+        for (int a = 0; a < Couch::kAxes; ++a)
+        {
+            const auto row = Area(area.getX(), area.getY() + rowH * (float) a, area.getWidth(), rowH).reduced(0, 5);
+            const bool here = couch.autoRow() == a;
+            const bool touched = couch.isAxisTouched(a);
+            const auto name = couch.axisControl(a);
+            const auto control = name.isEmpty() ? std::nullopt : session.control(track, name);
+            g.setColour(here ? kPanel.brighter(.12f) : kPanel);
+            g.fillRoundedRectangle(row, 14);
+            if (here)
+            {
+                g.setColour(colour.withAlpha(.8f));
+                g.drawRoundedRectangle(row.reduced(1), 14, 2);
+            }
+            targets.push_back({ row, [this, a](Point, bool right)
+            {
+                couch.autoCursor = a;
+                if (right) hold(Button::X);
+            } });
+
+            // The stick: a ring with a dot showing how far it's pushed, across or up and down.
+            const bool across = a % 2 == 0;
+            const auto ring = Area(row.getX() + 14, row.getCentreY() - 30, 60, 60);
+            g.setColour(kBack);
+            g.fillEllipse(ring);
+            g.setColour(touched ? colour : kDim.withAlpha(.5f));
+            g.drawEllipse(ring.reduced(2), 2);
+            g.setColour(kDim.withAlpha(.35f));
+            if (across) g.drawLine(ring.getX() + 10, ring.getCentreY(), ring.getRight() - 10, ring.getCentreY(), 2);
+            else        g.drawLine(ring.getCentreX(), ring.getY() + 10, ring.getCentreX(), ring.getBottom() - 10, 2);
+            const float push = couch.stickPush(a) * 18.f;
+            const juce::Point<float> dot { ring.getCentreX() + (across ? push : 0.f), ring.getCentreY() - (across ? 0.f : push) };
+            g.setColour(touched ? colour : kDim);
+            g.fillEllipse(dot.x - 8, dot.y - 8, 16, 16);
+            text(g, a < 2 ? "L" : "R", ring.withSizeKeepingCentre(20, 20).translated(across ? 0.f : 18.f, across ? -20.f : 0.f), 13, kDim, juce::Justification::centred, true);
+
+            const auto words = Area(row.getX() + 90, row.getY(), 260, row.getHeight());
+            text(g, Couch::axisName(a), words.withTrimmedBottom(row.getHeight() / 2).withTrimmedTop(8), 16, kDim, juce::Justification::bottomLeft);
+            text(g, name.isEmpty() ? juce::String("Nothing to move") : name, words.withTrimmedTop(row.getHeight() / 2).withTrimmedBottom(6), 24,
+                 here || touched ? kText : kDim.brighter(.2f), juce::Justification::topLeft, true);
+
+            // The value now, as a bar.
+            const auto meter = Area(row.getX() + 360, row.getCentreY() - 9, 170, 18);
+            g.setColour(kCell);
+            g.fillRoundedRectangle(meter, 6);
+            if (control)
+            {
+                g.setColour(colour.withAlpha(touched ? 1.f : .75f));
+                g.fillRoundedRectangle(meter.withWidth(juce::jmax(6.f, meter.getWidth() * juce::jlimit(0.f, 1.f, control->get()))), 6);
+                text(g, control->text(), Area(meter.getRight() + 8, row.getY(), 100, row.getHeight()), 17, kDim, juce::Justification::centredLeft);
+            }
+
+            // The recorded lane across the pattern's steps, with the playhead.
+            const auto lane = Area(row.getX() + 646, row.getY() + 12, row.getRight() - 14 - (row.getX() + 646), row.getHeight() - 24);
+            g.setColour(kBack);
+            g.fillRoundedRectangle(lane, 9);
+            const auto found = pattern.automation.find(name);
+            const int steps = pattern.steps;
+            const float stepW = lane.getWidth() / (float) steps;
+            for (int i = 0; i < steps; i += kStepsPerBar)
+            {
+                g.setColour(kCell);
+                g.fillRect(lane.getX() + stepW * (float) i, lane.getY() + 4, 1.f, lane.getHeight() - 8);
+            }
+            if (found != pattern.automation.end())
+            {
+                juce::Path curve;
+                bool drawing = false;
+                for (int i = 0; i < steps; ++i)
+                {
+                    const float v = pattern.automated(name, i + .5);
+                    const float x = lane.getX() + stepW * ((float) i + .5f), y = lane.getBottom() - 6 - v * (lane.getHeight() - 12);
+                    if (v < 0) { drawing = false; continue; }
+                    if (drawing) curve.lineTo(x, y);
+                    else curve.startNewSubPath(x, y);
+                    drawing = true;
+                }
+                g.setColour(colour);
+                g.strokePath(curve, juce::PathStrokeType(2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
+            else text(g, "Nothing recorded", lane, 15, kDim.withAlpha(.6f), juce::Justification::centred);
+            if (playhead >= 0)
+            {
+                g.setColour((couch.isAutoArmed() && touched ? kRecord : kText).withAlpha(.85f));
+                g.fillRect(lane.getX() + stepW * (float) playhead, lane.getY() + 2, 2.f, lane.getHeight() - 4);
+            }
+        }
+    }
+
     void CouchView::paintSound(juce::Graphics& g, Area area)
     {
         const float intensity = couch.visualIntensity();
@@ -2132,6 +2259,18 @@ namespace Kush
             for (int i = 0; i < 5; ++i) tap(Button::LB);   // the drum kit's pad mix
             write("28-goblin-drums");
             if (!wasAdvanced) couch.toggleMode();
+            // The Auto page, with a filter sweep recorded on the bass.
+            view.getSession().edit([](Groove& g)
+            {
+                auto& p = g.scenes[0].patterns[2];
+                auto& lane = p.automation["Brightness"];
+                lane.assign((size_t) p.steps, -1.f);
+                for (int i = 0; i < p.steps; ++i) lane[(size_t) i] = .25f + .6f * (float) i / (float) p.steps;
+            });
+            while (couch.track() != 2) tap(Button::RB);
+            while (couch.page() != Couch::Page::Auto) tap(Button::RT);
+            write("29-auto");
+            view.getSession().undo();
         }
         AppIdentity::testRoot().deleteRecursively();
     }

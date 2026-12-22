@@ -19,8 +19,8 @@ namespace Kush
         explicit Couch(Session&);
         ~Couch() { previewBreak(false); }
 
-        enum class Page { Scenes, Steps, Jam, Sound, Mix };
-        static constexpr int kPages = 5;
+        enum class Page { Scenes, Steps, Jam, Sound, Mix, Auto };
+        static constexpr int kPages = 6;
         static const char* nameOf(Page);
 
         void button(Button, bool down);
@@ -50,7 +50,7 @@ namespace Kush
         std::function<void(int)> selectMidi;
         std::function<void()> pairMidi, audioSettings, loadAudio;
         /** The looper screen is showing: opened for one scene, or a looper track's Steps, Jam or Sound page. */
-        bool loopPage() const { return (looperOpen && isLooper()) || (isLooper() && currentPage != Page::Scenes && currentPage != Page::Mix); }
+        bool loopPage() const { return (looperOpen && isLooper()) || (isLooper() && currentPage != Page::Scenes && currentPage != Page::Mix && currentPage != Page::Auto); }
         int targetScene() const
         {
             if (looperOpen) return looperScene;
@@ -63,6 +63,18 @@ namespace Kush
         bool isRecording() const { return recording; }
         // Sound page: row 0 is the sound itself, then the macros
         int soundRow() const { return macroRow; }
+        // Auto page: the sticks move controls of the selected track, and can record the moves into the scene.
+        static constexpr int kAxes = 4;   // left stick across, left up and down, right across, right up and down
+        static const char* axisName(int axis);
+        /** The control a stick direction moves on this track: fixed in Wizard Mode, chosen in Goblin Mode. */
+        juce::String axisControl(int axis);
+        int autoRow() const { return autoCursor; }
+        bool isAutoArmed() const { return armed; }
+        /** How far a stick direction is pushed, -1 to 1, and whether it is moving its control. */
+        float stickPush(int axis) const;
+        bool isAxisTouched(int axis) const { return touchedFor[(size_t) axis] > 0; }
+        /** The scene the Auto page shows and records into. */
+        int autoScene() const { return session.isPlaying() ? session.position().scene : session.getScene(); }
         static constexpr const char* themes[] {
             "Kush", "Ice Station", "Solar Flare", "After Hours", "Astral",
             "Acid Warp", "Blacklight", "Mycelium", "Vaporwave", "420 Haze", "Phosphor", "Daytripper"
@@ -131,6 +143,9 @@ namespace Kush
         void pressSteps(Button);
         void pressSound(Button);
         void pressMix(Button);
+        void pressAuto(Button);
+        void tickAutomation(double seconds, const Sticks&);
+        void commitTake();
         void clearHeldThing();
         void placeOrGrab();
         void paint();
@@ -180,6 +195,19 @@ namespace Kush
         std::optional<Pattern> clipboard;
 
         std::array<bool, kButtons> down {};
+        // Auto page
+        std::array<std::array<juce::String, kAxes>, kTracks> chosenAxes {};
+        int autoCursor = 0;
+        bool armed = false;
+        Sticks lastSticks;
+        std::array<double, kAxes> touchedFor {};
+        /** Moves recorded since the last write into the song: one lane per control, -1 where untouched. */
+        struct MoveTake
+        {
+            int scene = -1, track = -1, lastStep = -1;
+            std::map<juce::String, std::vector<float>> lanes;
+            bool joined = false;   // later writes of one recording undo together
+        } moves;
         int repeating = -1;       // the direction being held, as a Button
         double repeatIn = 0;
         int stickDirection = -1;

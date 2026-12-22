@@ -746,20 +746,20 @@ namespace Kush
             click(1110, 607);
             expectEquals(c.cursorStep() / kStepsPerBar, 0);
             expect(s.undo());
-            click(700, 50);
+            click(658, 50);
             expect(c.page() == Couch::Page::Jam);
             press(1078, 399);
             expect(c.isJamPadDown(7));
             view.releasePointer();
             expect(!c.isJamPadDown(7));
-            click(800, 50);
+            click(742, 50);
             expect(c.page() == Couch::Page::Sound);
             press(300, 250);
             if (view.drag) view.drag({ 440, 250 });
             else expect(false, "sound slider starts a drag");
             view.releasePointer();
             expect(s.getMacros(0, 0)[0].get() > .7f);
-            click(900, 50);
+            click(826, 50);
             expect(c.page() == Couch::Page::Mix);
             click(190, 594);
             expect(s.hugeEnabled());
@@ -1054,7 +1054,7 @@ struct CouchTests : juce::UnitTest
         expect(s.getGroove() == original);
 
         beginTest("The Sound page only shapes: pads, preview and the master switch");
-        tap(c, Button::LT);
+        while (c.page() != Couch::Page::Mix) tap(c, Button::LT);
         tap(c, Button::B);
         expect(s.hugeEnabled());
         tap(c, Button::B);
@@ -1397,6 +1397,114 @@ struct JamTests : juce::UnitTest
     }
 };
 static JamTests jamTests;
+
+class AutomationTests : public juce::UnitTest
+{
+public:
+    AutomationTests() : juce::UnitTest("Automation", "Automation") {}
+
+    void runTest() override
+    {
+        beginTest("The Auto page: sticks move controls, record into the scene and play back");
+        Session s;
+        s.getEngine().getMaster().volumeDb = -60.0f;
+        Couch c(s);
+        const bool wasAdvanced = c.isAdvanced();
+        if (wasAdvanced) c.toggleMode();
+        const auto tap = [&](Button b) { c.button(b, true); c.button(b, false); };
+        for (int i = 0; i < 5; ++i) tap(Button::RT);
+        expect(c.page() == Couch::Page::Auto);
+        expectEquals(juce::String(Couch::nameOf(c.page())), juce::String("Auto"));
+
+        expectEquals(c.axisControl(3), juce::String("High cut"), "drums sweep the channel");
+        tap(Button::RB); tap(Button::RB);
+        expectEquals(c.track(), 2);
+        expectEquals(c.axisControl(3), juce::String("Brightness"), "a synth sweeps its filter");
+        expectEquals(c.axisControl(2), juce::String("Bite"));
+        expectEquals(c.axisControl(0), juce::String("Reverb"));
+        expectEquals(c.axisControl(1), juce::String("Echo"));
+
+        // Played live: the right stick opens the filter and leaves it there. Nothing is written.
+        auto brightness = [&] { return s.control(2, "Brightness")->get(); };
+        s.control(2, "Brightness")->set(.3f);
+        c.tick(.25, { 0, 0, 0, 1 });
+        expect(brightness() > .45f, "pushed up, it opens: " + juce::String(brightness()));
+        c.tick(.25, {});
+        expect(brightness() > .45f, "and stays");
+        expect(s.getGroove().scenes[0].patterns[2].automation.empty());
+        c.tick(.05, { 0, -1, 0, 0 });
+        expectEquals(c.autoRow(), 0, "the left stick moves a control here, not the cursor");
+        for (int i = 0; i < 10; ++i) c.tick(.05, {});
+
+        // Wizard Mode keeps the sticks fixed; Goblin Mode chooses.
+        tap(Button::Down); tap(Button::Down); tap(Button::Down);
+        expectEquals(c.autoRow(), 3);
+        tap(Button::Right);
+        expectEquals(c.axisControl(3), juce::String("Brightness"));
+        c.toggleMode();
+        tap(Button::Right);
+        expect(c.axisControl(3) != "Brightness", "Goblin Mode picks another control");
+        tap(Button::Left);
+        expectEquals(c.axisControl(3), juce::String("Brightness"));
+        tap(Button::Right);
+        c.toggleMode();
+        expectEquals(c.axisControl(3), juce::String("Brightness"), "and Wizard Mode goes back to the usual");
+
+        // Drum pads have their own controls, by name.
+        expect(s.control(0, "Pad 2 Tone").has_value() && s.control(0, "High cut").has_value());
+
+        if (s.getEngine().getDeviceManager().getCurrentAudioDevice() == nullptr)
+        {
+            logMessage("  recording skipped: no audio device here");
+            if (wasAdvanced) c.toggleMode();
+            return;
+        }
+        s.setBpm(120);   // a step is 125 ms
+        double last = juce::Time::getMillisecondCounterHiRes();
+        Sticks sticks;
+        const auto tick = [&]
+        {
+            const double now = juce::Time::getMillisecondCounterHiRes();
+            c.tick((now - std::exchange(last, now)) / 1000.0, sticks);
+        };
+        const auto lane = [&]() -> std::vector<float>
+        {
+            const auto& a = s.getGroove().scenes[0].patterns[2].automation;
+            const auto it = a.find("Brightness");
+            return it == a.end() ? std::vector<float> {} : it->second;
+        };
+        s.control(2, "Brightness")->set(.2f);
+        tap(Button::Y);
+        expect(c.isAutoArmed());
+        s.play();
+        expect(waitFor([&] { return s.getStep() >= 2 && s.getStep() < 3; }, 6000, tick));
+        sticks.rightY = 1;
+        expect(waitFor([&] { return s.getStep() >= 6; }, 3000, tick));
+        sticks = {};
+        expect(waitFor([&] { return !lane().empty(); }, 1000, tick), "written when the stick is let go");
+        const auto written = lane();
+        expect(Groove::fromTree(s.getGroove().toTree()) == s.getGroove(), "recorded moves save and load exactly");
+        if (written.size() >= 8)
+        {
+            expect(written[0] < 0 && written[1] < 0, "untouched steps stay empty");
+            expect(written[3] >= 0 && written[5] > written[3], "the stick's climb is in the lane");
+        }
+        tap(Button::Y);
+        expect(!c.isAutoArmed());
+
+        // Playback follows the lane wherever the control was left.
+        s.edit([](Groove& g) { auto& p = g.scenes[0].patterns[2]; p.automation["Brightness"].assign((size_t) p.steps, .1f); });
+        s.control(2, "Brightness")->set(.9f);
+        expect(waitFor([&] { return std::abs(brightness() - .1f) < .01f; }, 1000, tick), "the recorded value plays: " + juce::String(brightness()));
+        tap(Button::L3);
+        expectEquals(lane().size(), written.size(), "undo takes back the last change");
+        tap(Button::X);
+        expect(lane().empty(), "X clears the lane");
+        s.stop();
+        if (wasAdvanced) c.toggleMode();
+    }
+};
+static AutomationTests automationTests;
 
 struct GamepadTests : juce::UnitTest
 {

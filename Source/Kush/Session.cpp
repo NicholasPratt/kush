@@ -802,6 +802,10 @@ namespace Kush
                 add("Choke", pad.choke);
                 add("Reverb send", pad.sends[0]);
                 add("Echo send", pad.sends[1]);
+            }
+            for (auto& m : macros) m.perPad = true;
+            if (deep)
+            {
                 add("Kit volume", drums->volume);
                 add("Touch", drums->velocity);
             }
@@ -879,6 +883,46 @@ namespace Kush
         send("Echo", kEchoBus);
         send("Reverb", kReverbBus);
         return macros;
+    }
+
+    std::vector<Session::Macro> Session::automatable(int track, int pad)
+    {
+        auto controls = getMacros(track, pad, true);
+        for (auto& m : controls)
+            if (m.perPad) m.name = "Pad " + juce::String(pad + 1) + " " + m.name;
+        // The channel's own filters: what other instruments sweep when there is no synth filter.
+        auto* channel = &mixer(track);
+        const auto cut = [&](const char* name, std::atomic<float> TrackParams::* hz, float lowest, float highest)
+        {
+            const float octaves = std::log2(highest / lowest);
+            controls.push_back({ name,
+                [channel, hz, lowest, octaves] { return juce::jlimit(0.f, 1.f, std::log2((channel->*hz).load() / lowest) / octaves); },
+                [this, channel, hz, lowest, octaves](float v) { (channel->*hz) = lowest * std::exp2(juce::jlimit(0.f, 1.f, v) * octaves); changed(); },
+                [channel, hz] { const float f = (channel->*hz).load(); return f >= 1000 ? juce::String(f / 1000, 1) + " kHz" : juce::String(juce::roundToInt(f)) + " Hz"; } });
+        };
+        cut("High cut", &TrackParams::highCut, 80.f, 20000.f);
+        cut("Low cut", &TrackParams::lowCut, 20.f, 4000.f);
+        return controls;
+    }
+
+    std::optional<Session::Macro> Session::control(int track, const juce::String& name)
+    {
+        // "Pad 3 Tone" is the third pad's Tone.
+        const int pad = name.startsWith("Pad ") ? juce::jlimit(0, kDrumRows - 1, name.substring(4).getIntValue() - 1) : 0;
+        for (auto& m : automatable(track, pad))
+            if (m.name == name)
+                return m;
+        return std::nullopt;
+    }
+
+    void Session::automate(int track, const juce::String& name, float value)
+    {
+        if (auto m = control(track, name); m && std::abs(m->get() - value) > .002f)
+        {
+            const bool was = touched;
+            m->set(value);
+            touched = was;
+        }
     }
 
     void Session::sweepFilter(int track, float cutoff, float resonance)

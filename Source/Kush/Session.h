@@ -78,11 +78,18 @@ namespace Kush
             std::function<void(float)> set;
             std::function<juce::String()> text;
             float step = .04f;   // one press of left or right; a whole choice for switches and lists
+            bool perPad = false; // a drum pad's own control, rather than the whole track's
         };
         /** What can be shaped on a track. `drumRow` picks the pad on a drum track. */
         std::vector<Macro> drumMix(int track, int row);
         /** `deep`: Wizard Mode's extra controls, for the engine, the pad's mix or the slices. */
         std::vector<Macro> getMacros(int track, int drumRow, bool deep = false);
+        /** What the Auto page's sticks can move: every Sound page control (a pad's are named "Pad 3 Tone")
+            and the channel's high and low cuts. */
+        std::vector<Macro> automatable(int track, int pad);
+        std::optional<Macro> control(int track, const juce::String& name);
+        /** Plays back a recorded value. Not an edit: the song is not marked as changed. */
+        void automate(int track, const juce::String& name, float value);
         /** The right stick: opens or closes the track's filter, and adds bite. Amounts are -1 to 1. */
         void sweepFilter(int track, float cutoff, float resonance);
         TrackParams& mixer(int track) { return engine.getTrack(track); }
