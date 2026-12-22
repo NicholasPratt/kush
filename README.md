@@ -45,12 +45,14 @@ one and they all control the same session.
 | LB / RB | Previous / next track |
 | D-pad or left stick | Move |
 | Right stick | The track's filter: up and down opens and closes it, across adds resonance |
-| Click left / right stick | Undo / redo (on Scenes and Jam the right stick has its own job) |
+| Click left / right stick | Undo / redo (on Scenes, Jam and drum tracks in Mix the right stick has its own job) |
 
 The bottom of the screen always shows what the other buttons do.
 
 - **Scenes** is the whole song as a grid. **A** plays a scene, coming in at the next bar. **X** mutes a
-  track, **Y** copies a scene to the next free one, holding **B** clears. On a scene's number, **X** sets how
+  track. Press **Y** on a clip to copy it and **Y** on an empty square to paste it. Copy drums to
+  drums and pitched parts to pitched tracks. Hold **B** to clear. On a scene number, **Y** copies
+  the whole scene to the next free column. On a scene's number, **X** sets how
   many times the song plays it. Click the right stick to switch **Start** between looping one **Scene** and
   playing the whole **Song**, scene after scene. Playing a scene with **A** goes back to **Scene**.
 - **Steps** writes patterns. On drums, hold **A** and move to paint hits. On other tracks every row is in
@@ -63,6 +65,42 @@ The bottom of the screen always shows what the other buttons do.
 - **Mix** has levels, pan, mute and solo. Press **B** for **Huge**. It balances bass and treble as
   you play, raises quiet passages and reins in loud ones. The peak limiter stays on in both modes.
   Your song remembers the switch and it applies to WAV exports too.
+
+## Follow and mix a scene
+
+In Song mode the header shows the playing scene and how many passes remain, including the current pass.
+Each clip has its own playhead. You can move the selection without moving playback.
+**Back** opens controls for the current page, track and scene. In Jam, use **- bar** and **+ bar**,
+flick the left stick vertically or change **Jam loop** in the menu. The bar counter and strip follow
+the selected pattern. Shortening a pattern trims notes, and **L3** undoes it.
+
+On a drum track in **Mix**, press **R3** or choose **Drum mixer**. Pick a voice with up or down.
+**A** cycles through level, pan, reverb, delay and distortion. Try distortion on the Kick row
+for a harder attack. Each voice has its own drive, initially off, before pan and both sends.
+The same distortion control is on **Sound** for the selected pad. Left and right adjust the selected value.
+Press **X** to audition the voice or click its name. Drag across a value to set it directly.
+**B** returns to the track mixer.
+
+## Record a loop
+
+Open **Back > Audio settings** and enable one input for mono or two for stereo. Kush uses the
+first two enabled inputs. Use headphones so the metronome stays out of the microphone.
+
+On Scenes, right-click the **Audio** square or select the column and open **Back**.
+Choose **Record length** (1 to 64 bars), then **Record audio**. The scene starts with a
+one-bar count-in. The input meter works during the count-in and the red bar shows recording
+progress. Kush writes a 24-bit WAV into the song and plays the loop when the take finishes.
+**Start** finishes early and **B** cancels. **L3** undoes a replacement. Recording replaces
+the audio slot and leaves the instrument clips alone. Jam's **R3** still records notes.
+
+## Add scene audio
+
+Click **+** in the **Audio** row or select **Load audio** in the menu. Kush copies the file into
+the song. Click the loaded slot or open **Audio playback**. Choose 1 to 64 bars to retrigger
+at that interval, or go left from one bar to **Single play**. Single play starts once per scene
+in the song, even across repeats. Returning to the scene or wrapping the transport starts it again.
+Audio runs at its original speed. A shorter interval cuts the file and a longer one leaves silence.
+**Remove audio** clears the slot. **L3** undoes the edit.
 
 ## Play a long lead over a short beat
 
@@ -78,7 +116,7 @@ Click **Grooves** or press **Back**, **Down**, **A**. Start from Scenes for the 
 
 The 5,120 choices combine 80 original style templates with 64 rhythmic and melodic variations each. They use your sounds and key. Applying a groove on Scene 1 sets the song tempo to the displayed BPM. Later scenes keep the current tempo. Individual parts can repeat across variations. Rhythmic references include [UK garage](https://www.musicradar.com/how-to/uk-garage-tutorial), [Amapiano](https://articles.roland.com/production-hacks-creating-amapiano-tracks/) and [jungle and drum and bass](https://www.musicradar.com/how-to/program-6-different-jungle-6-dnb-grooves).
 
-In Scenes, copy a groove with **Y**. Move to the top of a column and press **Up** again to cycle its section, or click the section label. Try a **Breakdown**, **Build** and **Drop** in successive columns. Generated parts adapt to the section and keep their lengths. Editing notes by hand protects that part from further section changes. Applying another groove replaces notes in the selected scope.
+In Scenes, copy a groove with **Y** on its column header. Move to the top of a column and press **Up** again to cycle its section, or click the section label. Try a **Breakdown**, **Build** and **Drop** in successive columns. Generated parts adapt to the section and keep their lengths. Editing notes by hand protects that part from further section changes. Applying another groove replaces notes in the selected scope.
 
 ## Try it from the couch
 
@@ -126,6 +164,14 @@ The importer calls yt-dlp and FFmpeg, and yt-dlp needs Node for most videos. Run
 Windows. Run it again when imports stop working: YouTube changes often and yt-dlp keeps up. On macOS
 and Linux, install FFmpeg and Node on the system. Kush also finds yt-dlp and FFmpeg on your PATH.
 The local environment is for the app in this checkout's build folder.
+
+Open **Back > Audio settings** to choose the audio device, channels, sample rate and buffer size.
+Available choices depend on the driver.
+
+For Mackie Control, pair a Bluetooth MIDI surface in Windows settings or use the Bluetooth MIDI
+pairing panel on macOS. Select its ports under **Mackie input** and **Mackie output**.
+Use the surface's MCU mode and keep **MIDI keyboard** on a separate input or Off.
+Play and Stop control Kush transport. Record opens Jam and toggles pattern recording.
 
 On macOS choose **Back → Pair Bluetooth MIDI** and connect in the system panel. That panel may
 need a mouse. Select the paired device under **MIDI keyboard** with left or right. USB MIDI

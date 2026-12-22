@@ -235,7 +235,9 @@ namespace
                 {
                     if (pressed)
                     {
-                        if (note == 0x5d)
+                        if (note != 0x5f && audio.onMackieTransport)
+                            audio.onMackieTransport(note == 0x5e);
+                        else if (note == 0x5d)
                             audio.stop();
                         else if (note == 0x5e)
                             audio.play();

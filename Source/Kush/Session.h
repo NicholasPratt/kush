@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Groove.h"
+#include "LoopCapture.h"
 #include "Sounds.h"
 #include "../Project/Project.h"
 
@@ -41,7 +42,18 @@ namespace Kush
         bool isSongMode() const { return songMode; }
         void setSongMode(bool);
         /** Where playback is in its scene, in steps (with a fraction), or -1 when stopped. */
-        double getStep() const;
+        struct Position { int scene; double step, elapsed; int remaining; };
+        Position position() const;
+        double getStep() const { return position().step; }
+        bool startLoopRecording(int slot, int bars, juce::String& error);
+        juce::String finishLoopRecording(bool cancel);
+        bool capturing() const { return capture != nullptr; }
+        bool takeReady() const { return capture && (capture->failed || capture->written == capture->total || !isPlaying()); }
+        float takeProgress() const { return capture ? (float) capture->written.load() / capture->total : 0.f; }
+        float inputPeak() const { return capture ? capture->inputPeak.load() : 0.f; }
+        int takeBars() const { return captureBars; }
+        bool importLoop(int slotIndex, const juce::File&, juce::String& error);
+
         /** Keeps scene changes on time. Call it often. */
         void tick();
 
@@ -65,6 +77,7 @@ namespace Kush
             std::function<juce::String()> text;
         };
         /** What can be shaped on a track. `drumRow` picks the pad on a drum track. */
+        std::vector<Macro> drumMix(int track, int row);
         std::vector<Macro> getMacros(int track, int drumRow);
         /** The right stick: opens or closes the track's filter, and adds bite. Amounts are -1 to 1. */
         void sweepFilter(int track, float cutoff, float resonance);
@@ -100,6 +113,7 @@ namespace Kush
         struct Placed { int scene; double beat; int repeats; };   // where scenes are on the timeline now
         std::vector<Placed> layout() const;
         void render(bool everything);
+        void renderAudio();
         void writeClip(int track, const Placed&);
         void loopCurrent();
         void setUpTracks();
@@ -118,6 +132,10 @@ namespace Kush
 
         AudioEngine engine;
         Project project { engine };
+        std::unique_ptr<LoopCapture> capture;
+        juce::File takeFile;
+        int captureBars = 1;
+        bool previousClick = false;
         Groove groove, rendered;
         std::vector<Placed> placed;
         bool renderedSong = false;

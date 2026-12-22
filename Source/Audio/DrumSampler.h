@@ -61,7 +61,7 @@ public:
 
     struct Pad
     {
-        te::AutomatableParameter *tune, *attack, *decay, *tone, *level, *pan, *choke, *bend, *metal;
+        te::AutomatableParameter *tune, *attack, *decay, *tone, *level, *pan, *choke, *bend, *metal, *distortion;
         std::array<te::AutomatableParameter*, kSendCount> sends;
     };
     std::array<Pad, kPads> pads;

@@ -241,6 +241,7 @@ public:
     juce::String getMackiePort(bool input) const;
     void setMackiePort(bool input, const juce::String& name);
     std::function<void()> onMackieRecord;
+    std::function<void(bool)> onMackieTransport;
 
     /** Where a MIDI track's MIDI comes from and goes to. Saved with the project. */
     struct MidiRouting

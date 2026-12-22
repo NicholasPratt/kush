@@ -20,6 +20,14 @@ endif()
 add_subdirectory(tracktion_engine/modules/juce)
 add_subdirectory(tracktion_engine/modules)
 
+# WinRT exposes paired Bluetooth LE MIDI ports to JUCE and Tracktion.
+if(WIN32 AND MSVC)
+    set_source_files_properties(
+        tracktion_engine/modules/juce/modules/juce_audio_devices/juce_audio_devices.cpp
+        tracktion_engine/modules/juce/modules/juce_events/juce_events.cpp
+        PROPERTIES COMPILE_DEFINITIONS JUCE_USE_WINRT_MIDI=1)
+endif()
+
 # Link LAME into the app when its development files are available.
 find_path(LAME_INCLUDE_DIR NAMES lame/lame.h HINTS /opt/homebrew/include)
 find_file(LAME_LIBRARY NAMES ${CMAKE_STATIC_LIBRARY_PREFIX}mp3lame${CMAKE_STATIC_LIBRARY_SUFFIX}
@@ -148,6 +156,8 @@ juce_add_gui_app(Kush
     COMPANY_NAME "Kush"
     BUNDLE_ID "com.kushgroovebox.app"
     VERSION ${PROJECT_VERSION}
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "Kush records audio from your selected input into the looper."
     BLUETOOTH_PERMISSION_ENABLED TRUE
     BLUETOOTH_PERMISSION_TEXT "Kush uses Bluetooth to connect game controllers and MIDI keyboards.")
 target_sources(Kush PRIVATE Source/Kush/Main.cpp)

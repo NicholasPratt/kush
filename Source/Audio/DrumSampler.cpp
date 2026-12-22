@@ -53,6 +53,8 @@ DrumSampler::DrumSampler(te::PluginCreationInfo info) : EffectPlugin(info)
         p.level  = addKnob(id + "Level", name + "Level", { -48.0f, 6.0f, 0.1f }, 0.0f, dbText, row);
         p.pan    = addKnob(id + "Pan", name + "Pan", { -1.0f, 1.0f, 0.01f }, 0.0f,
                            [](float v) { return std::abs(v) < 0.005f ? juce::String("C") : (v < 0 ? "L" : "R") + juce::String(juce::roundToInt(std::abs(v) * 100.0f)); }, row);
+        p.distortion = addKnob(id + "Distortion", name + "Distortion", { 0.f, 1.f, .01f }, 0.f, percentText, row);
+        setLabel(p.distortion, "Distortion");
         p.choke  = addChoice(id + "Choke", name + "Choke", { "None", "A", "B", "C", "D" }, 0, row);
         for (auto [param, label] : { std::pair { p.tune, "Pitch" }, { p.attack, "Attack" }, { p.decay, "Decay" },
                                      { p.tone, "Tone" }, { p.level, "Level" }, { p.pan, "Pan" }, { p.choke, "Choke" } })
@@ -352,6 +354,13 @@ void DrumSampler::render(Voice& v, const Outputs& out, int n)
     for (int bus = 0; bus < kSendCount; ++bus)
         if (out[(size_t) (3 + 2 * bus)] != nullptr)
             sendGains[(size_t) bus] = juce::Decibels::decibelsToGain(pad.sends[(size_t) bus]->getCurrentValue(), -80.0f);
+    const float drive = pad.distortion->getCurrentValue();
+    const auto distort = [drive](float x)
+    {
+        if (drive <= 0.f) return x;
+        const float saturated = std::tanh(x * (1.f + 24.f * drive * drive));
+        return x + drive * (saturated * .65f - x);
+    };
     const int length = v.synthetic ? 0 : v.sample->audio.getNumSamples();
     const bool stereo = !v.synthetic && v.sample->audio.getNumChannels() > 1;
     for (int i = 0; i < n; ++i)
@@ -365,8 +374,8 @@ void DrumSampler::render(Voice& v, const Outputs& out, int n)
         const float e = v.env.getNextSample() * v.gain;
         const float a = v.synthetic ? v.drum.tick((float) v.step) : v.sample->read(0, v.pos);
         const float b = stereo ? v.sample->read(1, v.pos) : a;
-        const float left = v.tilt[0].process(a) * e * v.panL;
-        const float right = v.tilt[1].process(b) * e * v.panR;
+        const float left = distort(v.tilt[0].process(a)) * e * v.panL;
+        const float right = distort(v.tilt[1].process(b)) * e * v.panR;
         out[0][i] += left;
         out[1][i] += right;
         for (int bus = 0; bus < kSendCount; ++bus)

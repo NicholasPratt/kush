@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Couch.h"
+#include "CouchVisuals.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 
 namespace Kush
@@ -66,6 +67,9 @@ namespace Kush
         juce::Colour kBack, kPanel, kCell, kText, kDim, kLeaf, kRecord;
         juce::Colour colourOf(int track)
         {
+            const auto& spec = kThemeSpecs[(size_t) juce::jlimit(0, (int) kThemeSpecs.size() - 1, couch.theme())];
+            if (spec.tracks[(size_t) track] != 0)
+                return juce::Colour(spec.tracks[(size_t) track]);
             auto colour = juce::Colour(session.mixer(track).colour);
             return couch.theme() == 0 ? colour : colour.withRotatedHue(.21f * (float) couch.theme())
                 .withBrightness(.98f).interpolatedWith(juce::Colours::white, .22f);
@@ -81,11 +85,15 @@ namespace Kush
 
         Session session;
         Couch couch { session };
+        std::unique_ptr<juce::FileChooser> audioChooser;
+        juce::Component::SafePointer<juce::DialogWindow> settingsWindow;
         Gamepads pads;
         std::array<bool, kButtons> keys {};
         std::array<float, kTracks> meters {};
         double lastTick = 0;
         float beatGlow = 0, masterPeak = 0;
+        AudioReactor reactor;
+        VisualEffects fx;
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(CouchView)
     };
 }

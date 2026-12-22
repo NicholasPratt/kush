@@ -36,6 +36,11 @@ public:
         {
             auto& session = window->view().getSession();
             juce::String error;
+            if (session.capturing())
+            {
+                session.finishLoopRecording(false);
+                session.stop();
+            }
             if (session.needsSaving() && !session.save(error))
             {
                 window->view().getCouch().say("Couldn't save, so still here: " + error);

@@ -331,6 +331,40 @@ struct ExportTests : juce::UnitTest
         expect(!s.exportSong(file, error));
         expect(error.isNotEmpty());
 
+        beginTest("Audio alone exports at bar boundaries and single play does not retrigger on repeats");
+        expect(s.importLoop(0, file, error), error);
+        s.edit([](Groove& g) { g.scenes[0].loopBars = 1; g.scenes[0].repeats = 2; });
+        expect(Groove::fromTree(s.getGroove().toTree()) == s.getGroove());
+        const auto direct = Session::exportsFolder().getChildFile("direct.wav");
+        expect(s.exportSong(direct, error), error);
+        expect(peakOf(direct, 0, .3) > .01f, "loop audible before reopening");
+        expect(s.save(error), error);
+        const auto loopFolder = s.getProject().getFolder();
+        expect(s.open(loopFolder, error), error);
+        for (auto* track : te::getAudioTracks(s.getProject().getEdit()))
+            if ((bool) track->state["kushLooper"])
+            {
+                expectEquals(track->getClips().size(), 1);
+                for (auto* clip : track->getClips())
+                    if (auto* wave = dynamic_cast<te::WaveAudioClip*>(clip))
+                    {
+                        const auto path = wave->getSourceFileReference().getFile();
+                        expect(peakOf(path, 0, .3) > .01f, path.getFullPathName());
+                    }
+            }
+        const auto loopFile = Session::exportsFolder().getChildFile("loop.wav");
+        expect(s.exportSong(loopFile, error), error);
+        expect(peakOf(loopFile, 0, .3) > .01f);
+        expect(peakOf(loopFile, 2, .3) > .01f);
+        s.edit([](Groove& g) { g.scenes[0].loopBars = 0; });
+        s.setSongMode(true);
+        int clips = 0;
+        for (auto* track : te::getAudioTracks(s.getProject().getEdit()))
+            if ((bool) track->state["kushLooper"]) clips += track->getClips().size();
+        expectEquals(clips, 1);
+        s.setSongMode(false);
+        s.edit([](Groove& g) { g.scenes[0] = {}; });
+
         beginTest("The new sounds render through Huge in separate bars");
         s.toggleHuge();
         const char* patches[] { "Basement Pressure", "Tunnel Bass", "Velvet Glow Strings", "Velvet Snap Wub" };
@@ -476,8 +510,12 @@ struct PlaybackTests : juce::UnitTest
         s.setBpm(180);
         expect(waitFor([&] { return s.getStep() > 12; }, 3000));
         expect(waitFor([&] { return s.getStep() < 4; }, 3000), "still loops after a tempo change");
+        s.edit([](Groove& g) { g.scenes[0].repeats = 2; });
         s.setSongMode(true);
         expect(s.isPlaying() && s.isSongMode());
+        expect(waitFor([&] { auto p = s.position(); return p.scene == 0 && p.remaining == 2; }, 2000));
+        expect(waitFor([&] { auto p = s.position(); return p.scene == 0 && p.remaining == 1 && p.elapsed >= 16; }, 2500));
+        expect(waitFor([&] { return s.position().scene == 1; }, 2500));
         s.launch(1);
         expect(!s.isSongMode() && s.isPlaying());
         s.stop();
@@ -612,6 +650,59 @@ struct CouchTests : juce::UnitTest
         s.getEngine().getMaster().volumeDb = -60.0f;   // it previews notes out loud
         Couch c(s);
         const auto pattern = [&](int track) -> const Pattern& { return s.getGroove().scenes[(size_t) s.getScene()].patterns[(size_t) track]; };
+
+        beginTest("Copy a clip into an empty square and undo without touching its source");
+        const auto source = pattern(0);
+        expect(!source.notes.empty());
+        tap(c, Button::Y);
+        tap(c, Button::Right);
+        expect(c.clipAction() == "Paste clip");
+        tap(c, Button::Y);
+        expect(s.getGroove().scenes[1].patterns[0] == source);
+        expect(s.undo());
+        expect(s.getGroove().scenes[1].patterns[0].notes.empty());
+        tap(c, Button::Left);
+        beginTest("Drum sends are independent by pad");
+        auto kick = s.drumMix(0, 0);
+        auto snare = s.drumMix(0, 1);
+        expectEquals((int) kick.size(), 5);
+        if (kick.size() == 5 && snare.size() == 5)
+        {
+            const float previous = snare[2].get();
+            kick[2].set(.75f);
+            expect(kick[2].get() > .7f);
+            expectEquals(snare[2].get(), previous);
+            kick[2].set(0);
+            expectEquals(kick[4].get(), 0.f);
+            kick[4].set(.8f);
+            expect(kick[4].get() > .79f);
+            expectEquals(snare[4].get(), 0.f);
+            kick[4].set(0);
+        }
+        s.newSong();
+
+        beginTest("Jam length follows the selected track and mixer controls follow its type");
+        {
+            Couch controls(s);
+            tap(controls, Button::RT);
+            tap(controls, Button::RT);
+            auto menu = controls.menuItems();
+            expect(menu.front().name.startsWith("Jam loop"));
+            menu.front().change(3);
+            expectEquals(pattern(0).steps, 64);
+            expectEquals(pattern(1).steps, 16);
+            expect(s.undo());
+            tap(controls, Button::RT);
+            tap(controls, Button::RT);
+            tap(controls, Button::R3);
+            expect(controls.hints().front().text == "Voice");
+            tap(controls, Button::RB);
+            tap(controls, Button::RB);
+            expect(controls.hints().front().text == "Louder");
+            for (auto& item : controls.menuItems())
+                expect(item.name != "Drum mixer" && item.name != "Break slicer");
+        }
+        s.newSong();
 
         beginTest("Double tapping a header edits only that scene");
         {
@@ -856,6 +947,46 @@ struct JamTests : juce::UnitTest
     JamTests() : UnitTest("Jam", "Jam") {}
     void runTest() override
     {
+        beginTest("Looper skips count-in and input latency and stops at the exact frame");
+        const auto take = AppIdentity::testRoot().getChildFile("capture.wav");
+        {
+            LoopCapture capture(5, 2, 2, 48000);
+            if (!capture.open(take)) { expect(false, "Cannot open test capture"); return; }
+            float left[] { 0, 0, .5f, .4f }, right[] { .2f, .2f, -.5f, -.4f };
+            const float* inputs[] { left, right };
+            float output[] { 1, 1, 1, 1 };
+            float* outputs[] { output };
+            bool counting = true;
+            capture.countingIn = [&] { return counting; };
+            const auto send = [&] { capture.audioDeviceIOCallbackWithContext(inputs, 2, outputs, 1, 4, {}); };
+            send();
+            expectEquals(capture.written.load(), 0);
+            expectEquals(capture.inputPeak.load(), .5f);
+            counting = false;
+            send();
+            expectEquals(capture.written.load(), 2);
+            send();
+            expectEquals(capture.written.load(), 5);
+            expectEquals(output[0], 0.f);
+            expect(!capture.failed);
+        }
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatReader> reader(wav.createReaderFor(take.createInputStream().release(), true));
+        expect(reader && reader->lengthInSamples == 5 && reader->numChannels == 2);
+        if (reader)
+        {
+            juce::AudioBuffer<float> recorded(2, 5);
+            reader->read(&recorded, 0, 5, 0, true, true);
+            expectWithinAbsoluteError(recorded.getSample(0, 0), .5f, .0001f);
+            expectWithinAbsoluteError(recorded.getSample(1, 0), -.5f, .0001f);
+        }
+        beginTest("Losing the input aborts the take without writing silence");
+        {
+            LoopCapture capture(100, 0, 1, 44100);
+            capture.audioDeviceIOCallbackWithContext(nullptr, 0, nullptr, 0, 32, {});
+            expect(capture.failed.load());
+            expectEquals(capture.written.load(), 0);
+        }
         beginTest("Playing the pads records in time, in key and at the length they were held");
         Session s;
         if (s.getEngine().getDeviceManager().getCurrentAudioDevice() == nullptr)
@@ -984,6 +1115,72 @@ struct GamepadTests : juce::UnitTest
     }
 };
 static GamepadTests gamepadTests;
+
+struct VisualsTests : juce::UnitTest
+{
+    VisualsTests() : UnitTest("Themes & Audio Reactor", "Visuals") {}
+
+    static double relativeLuminance(juce::uint32 argb)
+    {
+        const auto c = juce::Colour(argb);
+        const auto lin = [](float v) { return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+        return 0.2126 * lin(c.getFloatRed()) + 0.7152 * lin(c.getFloatGreen()) + 0.0722 * lin(c.getFloatBlue());
+    }
+
+    static double contrast(juce::uint32 a, juce::uint32 b)
+    {
+        const double l1 = relativeLuminance(a), l2 = relativeLuminance(b);
+        return (std::max(l1, l2) + 0.05) / (std::min(l1, l2) + 0.05);
+    }
+
+    void runTest() override
+    {
+        beginTest("Every theme maintains couch-readable WCAG contrast");
+        expectEquals((int) kThemeSpecs.size(), (int) std::size(Couch::themes));
+        for (size_t i = 0; i < kThemeSpecs.size(); ++i)
+        {
+            const auto& t = kThemeSpecs[i];
+            expect(juce::String(t.name) == Couch::themes[i], t.name);
+            expect(contrast(t.inks[3], t.inks[0]) >= 7.0, juce::String(t.name) + " text on back");
+            expect(contrast(t.inks[3], t.inks[1]) >= 7.0, juce::String(t.name) + " text on panel");
+            expect(contrast(t.inks[4], t.inks[1]) >= 4.0, juce::String(t.name) + " dim on panel");
+            expect(contrast(t.inks[5], t.inks[0]) >= 4.5, juce::String(t.name) + " accent on back");
+            expect(contrast(t.inks[5], t.inks[1]) >= 4.0, juce::String(t.name) + " accent on panel");
+        }
+
+        beginTest("Audio reactor responds to stereo signal and settles to zero in silence");
+        AudioReactor r;
+        std::array<float, kTracks> meters { 0.8f, 0.3f, 0.7f, 0.6f, 0.2f, 0.4f, 0.2f, 0.1f };
+        std::vector<MasterAnalysis::Point> scope(256);
+        for (size_t i = 0; i < scope.size(); ++i)
+            scope[i] = { 0.6f * std::sin((float) i * 0.12f), 0.6f * std::cos((float) i * 0.12f) };
+        for (int f = 0; f < 10; ++f)
+            r.update(1.0 / 60.0, meters, 0.8f, 0.9f, scope, true, 0.5f, 0.3f, true);
+        expect(r.bass > 0.3f && r.energy > 0.3f && r.stereo > 0.2f && r.filterGlow > 0.3f);
+
+        meters.fill(0.0f);
+        scope.clear();
+        for (int f = 0; f < 90; ++f)
+            r.update(1.0 / 60.0, meters, 0.0f, 0.0f, scope, false, 0.0f, 0.0f, false);
+        expect(r.energy < 0.05f && r.bass < 0.05f && r.filterGlow < 0.05f);
+
+        beginTest("Eyecandy menu mode cycles cleanly");
+        Session s;
+        Couch c(s);
+        expectEquals(c.visualMode(), 1);
+        for (auto& item : c.menuItems())
+            if (item.name == "Eyecandy")
+            {
+                item.change(1);
+                expectEquals(c.visualMode(), 2);
+                item.change(1);
+                expectEquals(c.visualMode(), 0);
+                item.change(1);
+                expectEquals(c.visualMode(), 1);
+            }
+    }
+};
+static VisualsTests visualsTests;
 
 /** KushTests [category]: all the tests, or one part of them, so parts can run side by side. */
 int main(int argc, char** argv)

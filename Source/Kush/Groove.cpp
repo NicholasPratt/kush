@@ -74,7 +74,7 @@ namespace Kush
 
     int Scene::steps() const
     {
-        int longest = kStepsPerBar;
+        int longest = (audioFile.isEmpty() ? 1 : loopBars > 0 ? loopBars : audioBars) * kStepsPerBar;
         for (auto& p : patterns)
             longest = std::max(longest, p.steps);
         return longest;
@@ -82,7 +82,7 @@ namespace Kush
 
     bool Scene::isEmpty() const
     {
-        return std::all_of(patterns.begin(), patterns.end(), [](const Pattern& p) { return p.notes.empty(); });
+        return audioFile.isEmpty() && std::all_of(patterns.begin(), patterns.end(), [](const Pattern& p) { return p.notes.empty(); });
     }
 
     std::vector<int> Groove::songOrder() const
@@ -107,7 +107,7 @@ namespace Kush
             tree.appendChild(juce::ValueTree("TRACKSOUND", { { "sound", t.sound }, { "drums", t.drums } }), nullptr);
         for (auto& s : scenes)
         {
-            juce::ValueTree scene("KUSHSCENE", { { "repeats", s.repeats }, { "section", (int) s.section } });
+            juce::ValueTree scene("KUSHSCENE", { { "audioFile", s.audioFile }, { "loopBars", s.loopBars }, { "audioBars", s.audioBars }, { "repeats", s.repeats }, { "section", (int) s.section } });
             if (s.key)
             {
                 scene.setProperty("keyRoot", s.key->root, nullptr);
@@ -146,6 +146,9 @@ namespace Kush
             else if (child.hasType("KUSHSCENE") && scene < g.scenes.size())
             {
                 auto& s = g.scenes[scene++];
+                s.audioFile = child["audioFile"].toString();
+                s.audioBars = juce::jlimit(1, kMaxSteps / kStepsPerBar, (int) child["audioBars"]);
+                s.loopBars = juce::jlimit(0, kMaxSteps / kStepsPerBar, (int) child["loopBars"]);
                 s.section = (Section) juce::jlimit(0, kSections - 1, (int) child["section"]);
                 s.repeats = juce::jlimit(1, 16, (int) child["repeats"]);
                 if (child.hasProperty("keyRoot") && child.hasProperty("keyScale"))

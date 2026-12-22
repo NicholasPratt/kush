@@ -41,7 +41,11 @@ namespace Kush
 
     Session::Session() { newSong(); }
 
-    Session::~Session() { engine.stop(); }
+    Session::~Session()
+    {
+        if (capture) engine.getDeviceManager().removeAudioCallback(capture.get());
+        engine.stop();
+    }
 
     //==============================================================================
     void Session::edit(const std::function<void(Groove&)>& change, bool join, std::optional<double> bpm)
@@ -158,10 +162,158 @@ namespace Kush
                         clips[i]->removeFromParent();
                 }
             }
+        bool audioChanged = moved;
+        for (int i = 0; i < kScenes; ++i)
+        {
+            const auto& a = groove.scenes[(size_t) i];
+            const auto& b = rendered.scenes[(size_t) i];
+            audioChanged |= a.audioFile != b.audioFile || a.loopBars != b.loopBars || a.steps() != b.steps();
+        }
+        if (audioChanged) renderAudio();
         rendered = groove;
         storeGroove();
         if (queued < 0)
             loopCurrent();
+    }
+
+    bool Session::startLoopRecording(int slot, int bars, juce::String& error)
+    {
+        if (capture || !juce::isPositiveAndBelow(slot, kScenes)) return false;
+        auto& devices = engine.getDeviceManager();
+        auto* device = devices.getCurrentAudioDevice();
+        const int inputs = device ? std::min(2, device->getActiveInputChannels().countNumberOfSetBits()) : 0;
+        if (!inputs || !device->isPlaying())
+        {
+            error = "Enable an input in Audio settings first";
+            return false;
+        }
+        const double rate = device->getCurrentSampleRate();
+        const int latency = device->getInputLatencyInSamples() + device->getOutputLatencyInSamples();
+        if (project.isUntitled() && !save(error)) return false;
+        captureBars = juce::jlimit(1, kMaxSteps / kStepsPerBar, bars);
+        auto next = std::make_unique<LoopCapture>(juce::roundToInt(rate * 240.0 * captureBars / getBpm()),
+                                                  std::max(0, latency), inputs, rate);
+        const auto folder = project.getAudioFolder();
+        takeFile = folder.getNonexistentChildFile("Scene " + juce::String(slot + 1) + " take", ".wav");
+        if (folder.createDirectory().failed() || !next->open(takeFile))
+        {
+            error = "Cannot create recording in the song folder";
+            return false;
+        }
+        stop();
+        launch(slot);
+        previousClick = engine.metronomeOn.exchange(true);
+        const bool oldCount = engine.playbackCountInOn.exchange(true);
+        play();
+        engine.playbackCountInOn = oldCount;
+        auto& transport = project.getEdit().getTransport();
+        next->countingIn = [&transport] { return std::isfinite(transport.getPlaybackCountInEndSeconds()); };
+        capture = std::move(next);
+        devices.addAudioCallback(capture.get());
+        return true;
+    }
+
+    juce::String Session::finishLoopRecording(bool cancel)
+    {
+        if (!capture) return {};
+        auto& devices = engine.getDeviceManager();
+        // removeAudioCallback also calls audioDeviceStopped, so snapshot the device status first.
+        const bool failed = capture->failed.load();
+        devices.removeAudioCallback(capture.get());
+        const int frames = capture->written.load();
+        const int total = capture->total;
+        capture.reset(); // flush and close before the engine opens the WAV
+        engine.metronomeOn = previousClick;
+        stop();
+        if (cancel || !frames || failed)
+        {
+            takeFile.deleteFile();
+            return failed ? "Audio input interrupted. Take discarded" : "Recording cancelled";
+        }
+        juce::WavAudioFormat wav;
+        auto stream = takeFile.createInputStream();
+        std::unique_ptr<juce::AudioFormatReader> reader(stream ? wav.createReaderFor(stream.release(), true) : nullptr);
+        if (!reader || reader->lengthInSamples != frames)
+            return "Incomplete recording. Previous loop kept";
+        const int bars = juce::jlimit(1, captureBars, (int) std::ceil((double) frames * captureBars / total));
+        edit([&](Groove& g)
+        {
+            auto& slot = g.scenes[(size_t) scene];
+            slot.audioFile = takeFile.getFileName();
+            slot.audioBars = slot.loopBars = bars;
+        });
+        play();
+        return "Recorded " + juce::String(bars) + (bars == 1 ? " bar" : " bars");
+    }
+
+    bool Session::importLoop(int slotIndex, const juce::File& file, juce::String& error)
+    {
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+        if (!reader || reader->lengthInSamples <= 0 || reader->sampleRate <= 0)
+        {
+            error = "Cannot read audio";
+            return false;
+        }
+        if (!juce::isPositiveAndBelow(slotIndex, kScenes)) return false;
+        if (project.isUntitled() && !save(error)) return false;
+        const auto folder = project.getAudioFolder();
+        auto target = folder.getNonexistentChildFile(file.getFileNameWithoutExtension(), file.getFileExtension());
+        if (!folder.createDirectory().wasOk() || !file.copyFileTo(target))
+        {
+            error = "Cannot copy audio into the song";
+            return false;
+        }
+        const int bars = juce::jlimit(1, kMaxSteps / kStepsPerBar,
+            (int) std::ceil(reader->lengthInSamples / reader->sampleRate * getBpm() / 240.0));
+        edit([&](Groove& g)
+        {
+            auto& slot = g.scenes[(size_t) slotIndex];
+            slot.audioFile = target.getFileName();
+            slot.audioBars = slot.loopBars = bars;
+        });
+        return true;
+    }
+
+    void Session::renderAudio()
+    {
+        auto& edit = project.getEdit();
+        te::AudioTrack* lane = nullptr;
+        for (auto* track : te::getAudioTracks(edit))
+            if ((bool) track->state["kushLooper"]) lane = track;
+        if (lane)
+        {
+            const auto clips = lane->getClips();
+            for (int i = clips.size(); --i >= 0;) clips[i]->removeFromParent();
+        }
+        for (auto place : placed)
+        {
+            const auto& slot = groove.scenes[(size_t) place.scene];
+            if (slot.audioFile.isEmpty() || slot.audioFile.containsAnyOf("/\\:")) continue;
+            const auto file = project.getAudioFolder().getChildFile(slot.audioFile);
+            if (!file.existsAsFile()) continue;
+            if (!lane)
+            {
+                lane = edit.insertNewAudioTrack(te::TrackInsertPoint::getEndOfTracks(edit), nullptr, false).get();
+                if (!lane) return;
+                lane->state.setProperty("kushLooper", true, nullptr);
+                lane->setName("Looper");
+            }
+            const double end = place.beat + sceneBeats(place.scene) * place.repeats;
+            const double stride = slot.loopBars ? slot.loopBars * 4.0 : end - place.beat;
+            // Explicit boundaries leave silence after a short file until the next downbeat.
+            for (double beat = place.beat; beat < end; beat += stride)
+            {
+                const te::ClipPosition range { { timeAt(beat), timeAt(std::min(end, beat + stride)) }, {} };
+                if (auto clip = lane->insertWaveClip(file.getFileNameWithoutExtension(), file, range, false))
+                {
+                    clip->getSourceFileReference().setToFile(file, te::SourceFileReference::PathStyle::chooseBest, false);
+                    clip->setAutoTempo(false);
+                    clip->setGainDB(0);
+                }
+            }
+        }
     }
 
     void Session::auditionScene(std::optional<Scene> candidate)
@@ -333,18 +485,19 @@ namespace Kush
             play();
     }
 
-    double Session::getStep() const
+    Session::Position Session::position() const
     {
         if (!isPlaying())
-            return -1;
+            return { scene, -1, -1, 0 };
         const double now = beatNow();
         for (auto& p : placed)
         {
             const double beats = sceneBeats(p.scene);
             if (now >= p.beat && now < p.beat + beats * p.repeats && (songMode || p.scene == scene))
-                return std::fmod(now - p.beat, beats) * kStepsPerBeat;
+                return { p.scene, std::fmod(now - p.beat, beats) * kStepsPerBeat,
+                         (now - p.beat) * kStepsPerBeat, p.repeats - (int) ((now - p.beat) / beats) };
         }
-        return 0;
+        return { scene, 0, 0, 0 };
     }
 
     void Session::setBpm(double bpm)
@@ -458,6 +611,28 @@ namespace Kush
         return added;
     }
 
+    std::vector<Session::Macro> Session::drumMix(int track, int row)
+    {
+        std::vector<Macro> result;
+        if (!juce::isPositiveAndBelow(row, kDrumRows)) return result;
+        if (auto* kit = dynamic_cast<DrumSampler*>(engine.getInstrument(track)))
+        {
+            auto& pad = kit->pads[(size_t) row];
+            auto add = [&](const char* name, te::AutomatableParameter* p)
+            {
+                result.push_back({ name, [p] { return normalised(p); },
+                    [this, p](float v) { setNormalised(p, juce::jlimit(0.f, 1.f, v)); changed(); },
+                    [p] { return p->getCurrentValueAsStringWithLabel(); } });
+            };
+            add("Level", pad.level);
+            add("Pan", pad.pan);
+            add("Reverb", pad.sends[0]);
+            add("Delay", pad.sends[1]);
+            add("Distortion", pad.distortion);
+        }
+        return result;
+    }
+
     std::vector<Session::Macro> Session::getMacros(int track, int drumRow)
     {
         std::vector<Macro> macros;
@@ -503,6 +678,7 @@ namespace Kush
                 add("Clang", pad.metal);
             }
             add("Tone", pad.tone);
+            add("Distortion", pad.distortion);
             add("Level", pad.level);
             add("Pan", pad.pan);
         }

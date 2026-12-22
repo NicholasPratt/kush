@@ -47,12 +47,26 @@ namespace Kush
         bool midiDown(int pitch) const { return midiHeld[(size_t) pitch] >= 0; }
         juce::String midiName;
         std::function<void(int)> selectMidi;
-        std::function<void()> pairMidi;
+        std::function<void()> pairMidi, audioSettings, loadAudio;
+        int targetScene() const
+        {
+            if (currentPage == Page::Scenes) return sceneColumn;
+            if (currentPage == Page::Jam && session.isSongMode())
+                return menuOpen ? jamMenuScene : session.position().scene;
+            return session.getScene();
+        }
+        juce::String clipAction() const;
         bool isRecording() const { return recording; }
         // Sound page: row 0 is the sound itself, then the macros
         int soundRow() const { return macroRow; }
-        static constexpr const char* themes[] { "Kush", "Ice Station", "Solar Flare", "After Hours", "Astral" };
+        static constexpr const char* themes[] {
+            "Kush", "Ice Station", "Solar Flare", "After Hours", "Astral",
+            "Acid Warp", "Blacklight", "Mycelium", "Vaporwave", "420 Haze", "Phosphor", "Daytripper"
+        };
+        static constexpr const char* visualModes[] { "Off", "Chill", "Deep" };
         int theme() const { return themeIndex; }
+        int visualMode() const { return visualModeIndex; }
+        float visualIntensity() const { return visualModeIndex == 0 ? 0.0f : visualModeIndex == 1 ? 1.0f : 1.55f; }
 
         // Menu
         bool isBreak() const { return session.getGroove().tracks[(size_t) currentTrack].sound.startsWith("Break "); }
@@ -62,10 +76,10 @@ namespace Kush
         struct MenuItem { juce::String name, value; std::function<void(int)> change; std::function<void()> choose; };
         std::vector<MenuItem> menuItems();
         int menuRow() const { return menuCursor; }
-        juce::String menuTitle() const { return sceneMenu ? "Scene " + juce::String(sceneColumn + 1) : typing ? "YouTube   /   Enter video ID" : slicing ? "Break slicer" : choosingSong ? "Open a song" : "Menu"; }
+        juce::String menuTitle() const { return sceneMenu ? "Scene " + juce::String(sceneColumn + 1) : typing ? "YouTube   /   Enter video ID" : slicing ? "Break slicer" : choosingSong ? "Open a song" : juce::String(nameOf(currentPage)) + "  /  " + session.mixer(currentTrack).name + "  /  Scene " + juce::String(targetScene() + 1); }
 
         struct Hint { Button button; juce::String text; };
-        std::vector<Hint> hints() const;
+        std::vector<Hint> hints();
 
         /** A short message for the screen, until it fades. */
         juce::String message() const { return messageLeft > 0 ? messageText : juce::String(); }
@@ -75,6 +89,8 @@ namespace Kush
 
         std::function<void(float strength, int ms)> onRumble;
         std::function<void()> onQuit, onToggleFullScreen;
+        /** Visual feedback hook: "roll", "surprise", "jam:<pad>", "huge". Purely cosmetic. */
+        std::function<void(const juce::String&)> onFlourish;
 
         static constexpr double kRepeatDelay = 0.35, kRepeatRate = 0.09, kClearSeconds = 0.6;
 
@@ -124,7 +140,11 @@ namespace Kush
         Page currentPage = Page::Scenes;
         int currentTrack = 0, sceneColumn = 0, step = 0, drumRow = 0, macroRow = 0, octave = 0;
         std::array<int, kTracks> pitches {};
-        bool header = false;
+        bool header = false, voices = false, copiedDrums = false, lengthMoved = false;
+        static constexpr int voiceColumns = 5;
+        int recordBars = 1;
+        int voiceControl = 0, copiedOctave = 0, jamMenuScene = 0;
+        std::optional<Pattern> clipboard;
 
         std::array<bool, kButtons> down {};
         int repeating = -1;       // the direction being held, as a Button
@@ -160,6 +180,7 @@ namespace Kush
         double tapTime = 0;
         bool menuOpen = false, choosingSong = false;
         int themeIndex = 0;
+        int visualModeIndex = 1;
         int menuCursor = 0;
         std::vector<juce::File> songs;
         juce::String messageText;

@@ -61,6 +61,9 @@ namespace Kush
             return shifted;
         }
 
+        juce::String audioFile;
+        int audioBars = 1;
+        int loopBars = 0; // zero plays once per scene launch
         int repeats = 1;   // how many times the song plays it
 
         Section section = Section::Groove;
