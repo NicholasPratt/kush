@@ -1,7 +1,9 @@
 #include "../Source/Kush/GrooveLibrary.h"
 #include <set>
 #include "../Source/Kush/TitleLandscape.h"
+#include "../Source/Kush/TitleScreen.h"
 #include "../Source/Kush/CouchView.h"
+#include "../Source/Kush/ModeGraphics.h"
 #include "../Source/Kush/Session.h"
 #include "../Source/Kush/Couch.h"
 #include "../Source/Audio/DrumSampler.h"
@@ -79,6 +81,11 @@ struct GrooveTests : juce::UnitTest
         expect(q.at(60, 62) != nullptr);
         q.setSteps(16);
         expectEquals((int) q.notes.size(), 2);
+        q.setSteps(32);
+        q.add({ 8, 24, 64 });
+        q.setSteps(48);
+        expect(q.at(48, 60) == nullptr);
+        expectEquals(q.at(40, 64)->length, 8);
 
         beginTest("A groove survives saving, and damage");
         auto g = starterGroove();
@@ -166,6 +173,29 @@ struct GrooveTests : juce::UnitTest
                 }
             }
         }
+
+        beginTest("Old scene audio moves into a Looper slot and the slot's part is kept");
+        {
+            Groove g;
+            g.tracks[7] = { "Acid Drip", false };
+            g.scenes[0].patterns[7].add({ 0, 4, 60, 100 });
+            g.scenes[0].audioFile = "intro.wav";
+            g.scenes[2].audioFile = "drop.wav";
+            g.scenes[2].loopBars = 4;
+            expectEquals(g.adoptSceneAudio(), 7, "the last track, when none is a Looper");
+            expect(g.tracks[7].module() == Module::Looper);
+            expect(g.scenes[0].loop(7).audioFile == "intro.wav" && g.scenes[2].loop(7).loopBars == 4);
+            expect(!g.scenes[0].layers() && !g.scenes[2].layers(), "nothing left on the old row");
+            expectEquals(g.adoptSceneAudio(), -1, "only once");
+            g.switchModule(7, Module::Instrument);
+            expect(g.tracks[7].sound == "Acid Drip" && g.scenes[0].patterns[7].notes.size() == 1, "switching back restores the part");
+
+            Groove looped;
+            looped.switchModule(3, Module::Looper);
+            looped.scenes[1].audioFile = "vox.wav";
+            expectEquals(looped.adoptSceneAudio(), 3, "an existing Looper track is used first");
+            expect(looped.scenes[1].loop(3).audioFile == "vox.wav");
+        }
     }
 };
 static GrooveTests grooveTests;
@@ -202,6 +232,54 @@ struct SessionTests : juce::UnitTest
             for (int i = 0; i < 300; ++i)
                 sound = &nextCategory(*sound, i < 150 ? 1 : -1);
             expect(!sound->drums);
+
+            // Each bank is one run, so X and Y reach all of it.
+            juce::StringArray seen;
+            juce::String last;
+            for (auto& one : sounds())
+                if (one.category != last)
+                {
+                    expect(!seen.contains(one.category), one.category + " is split in two");
+                    seen.add(last = one.category);
+                }
+            for (auto* bank : { "Pumping", "Stabs", "Plucks", "Strings" })
+                expect(seen.contains(bank), bank);
+        }
+
+        beginTest("Goblin Mode's Sound page goes deeper, by module");
+        {
+            Session deep;
+            const auto names = [&](int track, bool wizard)
+            {
+                juce::StringArray result;
+                for (auto& m : deep.getMacros(track, 0, wizard)) result.add(m.name);
+                return result;
+            };
+            deep.setSound(2, *findSound("Acid Drip"));
+            expect(!names(2, false).contains("Saw") && names(2, true).contains("Saw") && names(2, true).contains("LFO rate"), "the analog voice");
+            deep.setSound(3, *findSound("Anthem Lead"));
+            expect(names(3, true).contains("Volume") && !names(3, true).contains("Saw"), "a Pocket engine has no analog oscillators");
+            expect(names(0, true).contains("Reverb send") && names(0, true).contains("Choke") && !names(0, false).contains("Choke"), "the drum pad's mix");
+            for (auto& m : deep.getMacros(2, 0, true))
+                if (m.name == "Voices")
+                {
+                    m.set(0.f);
+                    m.set(m.get() + m.step);
+                    expect(m.text() == "Poly I", "a list moves one choice per press: " + m.text());
+                }
+        }
+
+        beginTest("Pump dips on the beat and swells back");
+        {
+            expect(AnalogSynth::pumpGain(0.03, 1.f) < .1f);
+            expect(AnalogSynth::pumpGain(0.5, 1.f) > .8f);
+            expect(AnalogSynth::pumpGain(3.95, 1.f) > .99f);
+            expect(juce::exactlyEqual(AnalogSynth::pumpGain(0.03, 0.f), 1.f));
+            Session s;
+            s.setSound(5, *findSound("Pumping Anthem Lead"));
+            auto macros = s.getMacros(5, 0);
+            const auto pumpMacro = std::find_if(macros.begin(), macros.end(), [](auto& m) { return m.name == "Pump"; });
+            expect(pumpMacro != macros.end() && pumpMacro->get() > .7f, "the pumping sounds come with it set");
         }
 
         beginTest("A new song is ready to play, and edits reach the clips");
@@ -331,8 +409,8 @@ struct ExportTests : juce::UnitTest
         expect(!s.exportSong(file, error));
         expect(error.isNotEmpty());
 
-        beginTest("Audio alone exports at bar boundaries and single play does not retrigger on repeats");
-        expect(s.importLoop(0, file, error), error);
+        beginTest("Old scene audio reopens in a Looper slot, exports at bar boundaries and single play does not retrigger");
+        expect(s.importLoop(0, file, error), error);   // the old Audio row's lane
         s.edit([](Groove& g) { g.scenes[0].loopBars = 1; g.scenes[0].repeats = 2; });
         expect(Groove::fromTree(s.getGroove().toTree()) == s.getGroove());
         const auto direct = Session::exportsFolder().getChildFile("direct.wav");
@@ -341,29 +419,56 @@ struct ExportTests : juce::UnitTest
         expect(s.save(error), error);
         const auto loopFolder = s.getProject().getFolder();
         expect(s.open(loopFolder, error), error);
-        for (auto* track : te::getAudioTracks(s.getProject().getEdit()))
-            if ((bool) track->state["kushLooper"])
-            {
-                expectEquals(track->getClips().size(), 1);
-                for (auto* clip : track->getClips())
+        expect(s.getGroove().tracks[7].module() == Module::Looper && s.mixer(7).name == "Looper", s.mixer(7).name);
+        expect(!s.getGroove().scenes[0].layers() && s.getGroove().scenes[0].loop(7).loopBars == 1, "moved into the slot");
+        const auto layerClips = [&]
+        {
+            int count = 0;
+            for (auto* clip : s.getEngine().getAudioTrack(7)->getClips())
+                if ((bool) clip->state["kushLayer"])
+                {
+                    ++count;
                     if (auto* wave = dynamic_cast<te::WaveAudioClip*>(clip))
-                    {
-                        const auto path = wave->getSourceFileReference().getFile();
-                        expect(peakOf(path, 0, .3) > .01f, path.getFullPathName());
-                    }
-            }
+                        expect(peakOf(wave->getSourceFileReference().getFile(), 0, .3) > .01f);
+                }
+            return count;
+        };
+        expectEquals(layerClips(), 1, "one bar, looping in the scene");
         const auto loopFile = Session::exportsFolder().getChildFile("loop.wav");
         expect(s.exportSong(loopFile, error), error);
         expect(peakOf(loopFile, 0, .3) > .01f);
         expect(peakOf(loopFile, 2, .3) > .01f);
-        s.edit([](Groove& g) { g.scenes[0].loopBars = 0; });
+        s.edit([](Groove& g) { g.scenes[0].loop(7).loopBars = 0; });
         s.setSongMode(true);
-        int clips = 0;
-        for (auto* track : te::getAudioTracks(s.getProject().getEdit()))
-            if ((bool) track->state["kushLooper"]) clips += track->getClips().size();
-        expectEquals(clips, 1);
+        expectEquals(layerClips(), 1, "single play starts once across repeats");
         s.setSongMode(false);
-        s.edit([](Groove& g) { g.scenes[0] = {}; });
+        s.edit([](Groove& g) { g.switchModule(7, Module::Instrument); g.scenes[0] = {}; });
+
+        beginTest("Track looper keeps four layers across module changes");
+        s.edit([](Groove& g) { g.switchModule(2, Module::Looper); });
+        expect(s.importLoop(0, file, error, 2), error);
+        s.edit([](Groove& g)
+        {
+            auto& loop = g.scenes[0].loop(2);
+            loop.overdubs.fill(loop.audioFile);
+            loop.muted[2] = true;
+        });
+        const auto layered = s.getGroove();
+        expectEquals(layered.scenes[0].loop(2).layers(), 4);
+        expect(Groove::fromTree(layered.toTree()) == layered);
+        int playing = 0;
+        for (auto* clip : s.getEngine().getAudioTrack(2)->getClips())
+            if ((bool) clip->state["kushLayer"]) ++playing;
+        expectEquals(playing, 3);
+        const auto layeredFile = Session::exportsFolder().getChildFile("layers.wav");
+        expect(s.exportSong(layeredFile, error), error);
+        expect(peakOf(layeredFile, 0, .3) > .01f, "Track loop audible in export");
+        s.edit([](Groove& g) { g.switchModule(2, Module::Instrument); });
+        expect(s.getGroove().scenes[0].isEmpty());
+        expect(Groove::fromTree(s.getGroove().toTree()) == s.getGroove());
+        s.edit([](Groove& g) { g.switchModule(2, Module::Looper); });
+        expect(s.getGroove().scenes[0].loop(2) == layered.scenes[0].loop(2));
+        s.edit([](Groove& g) { g.switchModule(2, Module::Instrument); g.scenes[0] = {}; });
 
         beginTest("The new sounds render through Huge in separate bars");
         s.toggleHuge();
@@ -380,6 +485,28 @@ struct ExportTests : juce::UnitTest
             const float peak = peakOf(file, i * 2., 1.);
             logMessage(juce::String(patches[i]) + " peak " + juce::String(peak));
             expect(peak > .01f && peak < .9f, patches[i]);
+        }
+
+        beginTest("The new engines render chords in their own bars");
+        {
+            s.edit([](Groove& g) { for (auto& scene : g.scenes) scene = {}; });
+            const char* engines[] { "Anthem Lead", "Phat Pulse Bass", "Ensemble Strings", "Nylon Pluck" };
+            for (int i = 0; i < 4; ++i)
+            {
+                s.setSound(i + 2, *findSound(engines[i]));
+                s.edit([&](Groove& g)
+                {
+                    for (int pitch : { 48, 55, 64 })
+                        g.scenes[(size_t) i].patterns[(size_t) i + 2].add({ 0, 6, pitch, 110 });
+                });
+            }
+            expect(s.exportSong(file, error), error);
+            for (int i = 0; i < 4; ++i)
+            {
+                const float peak = peakOf(file, i * 2., 1.);
+                logMessage(juce::String(engines[i]) + " peak " + juce::String(peak));
+                expect(peak > .01f && peak < .9f, engines[i]);
+            }
         }
 
         beginTest("Exported A4 follows the song tuning");
@@ -547,6 +674,11 @@ namespace Kush
             view.snapshotHour = 23;
             auto night = frame(48);
             expect(first.getPixelAt(100, 630) != night.getPixelAt(100, 630));
+            expectEquals(TitleScreen::promptAlpha(5), 0.f, "the prompts wait ten seconds");
+            expectEquals(TitleScreen::promptAlpha(10.5), .5f);
+            expectEquals(TitleScreen::promptAlpha(20), 1.f);
+            expectEquals(TitleScreen::promptAlpha(30.5), .5f);
+            expectEquals(TitleScreen::promptAlpha(40), 0.f, "and leave after thirty");
             expectEquals(TitleLandscape::daylight(0), 0.f);
             expectEquals(TitleLandscape::daylight(7), .5f);
             expectEquals(TitleLandscape::daylight(12), 1.f);
@@ -592,18 +724,28 @@ namespace Kush
             expect(s.isSongMode(), "clicking the chosen half changes nothing");
             clickSwitch(false);
             expect(!s.isSongMode());
-            click(90, 316);
+            click(110, 298);
             expectEquals(c.track(), 2);
-            click(90, 185);
+            expect(c.isMenuOpen() && c.menuItems().front().name == "Module");
+            click(105, 350);
+            click(110, 185);
             expectEquals(c.track(), 0);
+            expect(c.isMenuOpen());
+            click(105, 350);
             click(600, 50);
             expect(c.page() == Couch::Page::Steps);
-            press(265, 610);
-            if (view.drag) view.drag({ 396, 610 });
+            press(265, 556);
+            if (view.drag) view.drag({ 396, 556 });
             else expect(false, "drum grid starts a stroke");
             view.releasePointer();
             const auto& pattern = s.getGroove().scenes[0].patterns[0];
             for (int i = 1; i <= 3; ++i) expect(pattern.at(i, kFirstDrumNote) != nullptr);
+            click(998, 124);  // grow to two bars
+            click(1190, 607);
+            expectEquals(c.cursorStep() / kStepsPerBar, 1);
+            click(1110, 607);
+            expectEquals(c.cursorStep() / kStepsPerBar, 0);
+            expect(s.undo());
             click(700, 50);
             expect(c.page() == Couch::Page::Jam);
             press(1078, 399);
@@ -626,10 +768,14 @@ namespace Kush
             expect(s.mixer(1).volumeDb.load() < -16.f);
             click(1190, 676);
             expect(c.isMenuOpen());
+            click(410, 225);
+            expect(c.menuItems().front().name == "Swing");
+            click(864, 225);
+            expect(c.menuItems().front().name == "Tempo");
             const auto bpm = s.getBpm();
-            click(933, 174);
+            click(933, 271);
             expectEquals(s.getBpm(), bpm + 1);
-            click(346, 174);
+            click(346, 271);
             expectEquals(s.getBpm(), bpm);
             click(190, 594);
             expect(!c.isMenuOpen() && s.hugeEnabled(), "outside click closes menu without touching the mix");
@@ -686,12 +832,14 @@ struct CouchTests : juce::UnitTest
             Couch controls(s);
             tap(controls, Button::RT);
             tap(controls, Button::RT);
-            auto menu = controls.menuItems();
-            expect(menu.front().name.startsWith("Jam loop"));
-            menu.front().change(3);
+            for (int i = 0; i < 3; ++i)
+            {
+                controls.tick(.016, { 0, 1 });
+                controls.tick(.016, {});
+            }
             expectEquals(pattern(0).steps, 64);
             expectEquals(pattern(1).steps, 16);
-            expect(s.undo());
+            for (int i = 0; i < 3; ++i) expect(s.undo());
             tap(controls, Button::RT);
             tap(controls, Button::RT);
             tap(controls, Button::R3);
@@ -701,6 +849,27 @@ struct CouchTests : juce::UnitTest
             expect(controls.hints().front().text == "Louder");
             for (auto& item : controls.menuItems())
                 expect(item.name != "Drum mixer" && item.name != "Break slicer");
+        }
+        s.newSong();
+
+        beginTest("Left of the scene grid opens options for the selected track");
+        {
+            Couch controller(s);
+            tap(controller, Button::Left);
+            tap(controller, Button::Down);
+            tap(controller, Button::A);
+            expect(controller.isMenuOpen());
+            expectEquals(controller.track(), 1);
+            expect(controller.menuItems().front().name == "Module");
+            tap(controller, Button::Right);
+            expect(controller.isBreak());
+            tap(controller, Button::Left);
+            expect(!controller.isBreak() && controller.isDrums());
+            tap(controller, Button::B);
+            tap(controller, Button::Right);
+            expectEquals(controller.sceneCursor(), 0);
+            tap(controller, Button::Right);
+            expectEquals(controller.sceneCursor(), 1);
         }
         s.newSong();
 
@@ -730,6 +899,80 @@ struct CouchTests : juce::UnitTest
             expect(!controller.isMenuOpen());
         }
 
+        beginTest("A looper opens its own screen for the scene");
+        {
+            Session song;
+            Couch controller(song);
+            song.edit([](Groove& g) { g.switchModule(2, Module::Looper); });
+            expect(song.mixer(2).name == "Looper", song.mixer(2).name);
+            tap(controller, Button::RB);
+            tap(controller, Button::RB);
+            tap(controller, Button::Right);
+            expectEquals(controller.track(), 2);
+            tap(controller, Button::Y);
+            expect(!controller.isMenuOpen() && controller.loopPage(), "a screen, not a menu");
+            expectEquals(controller.targetScene(), 1, "for the scene it was opened on");
+            juce::StringArray names;
+            for (auto& item : controller.looperItems()) names.add(item.name);
+            expect(names.contains("Record length") && names.contains("Record audio"), names.joinIntoString(", "));
+            expect(names[controller.loopRow()] == "Record audio", "the cursor starts on Record");
+            tap(controller, Button::Up);
+            expect(names[controller.loopRow()] == "Record length");
+            tap(controller, Button::Right);
+            tap(controller, Button::Right);
+            expect(controller.looperItems()[(size_t) controller.loopRow()].value == "3 bars");
+            tap(controller, Button::B);
+            expect(!controller.loopPage() && controller.page() == Couch::Page::Scenes);
+        }
+
+        beginTest("Track menus cascade from the kind of instrument to the sound, and tracks take its name");
+        {
+            Session song;
+            Couch controller(song);
+            song.setSound(2, *findSound("Acid Drip"));
+            expect(song.mixer(2).name == "Analog", song.mixer(2).name);
+            for (int i = 0; i < 2; ++i) tap(controller, Button::RB);
+            tap(controller, Button::Left);
+            tap(controller, Button::A);
+            expect(controller.isMenuOpen() && controller.menuItems()[0].name == "Module");
+            tap(controller, Button::A);   // Module: what kind of instrument
+            auto rows = controller.menuItems();
+            expect(rows.size() == 5 && rows[(size_t) controller.menuRow()].name == "Synth", "starts on the kind playing");
+            tap(controller, Button::A);   // Synth: its engines
+            rows = controller.menuItems();
+            int at = -1;
+            for (int i = 0; i < (int) rows.size(); ++i) if (rows[(size_t) i].name == "Super Saw") at = i;
+            expect(at >= 0);
+            while (controller.menuRow() != at) tap(controller, at > controller.menuRow() ? Button::Down : Button::Up);
+            tap(controller, Button::A);   // Super Saw: its types
+            rows = controller.menuItems();
+            expect(rows[0].name == "Pumping" && controller.menuTitle().contains("Super Saw"), controller.menuTitle());
+            tap(controller, Button::A);   // Pumping: its sounds
+            tap(controller, Button::A);   // the first one
+            expectEquals(song.getGroove().tracks[2].sound, juce::String("Pumping Anthem Lead"));
+            expect(song.mixer(2).name == "Super Saw", song.mixer(2).name);
+            tap(controller, Button::B);
+            expect(controller.menuItems()[(size_t) controller.menuRow()].name == "Pumping", "B goes back up one level");
+            tap(controller, Button::B);
+            tap(controller, Button::B);
+            tap(controller, Button::B);
+            expect(controller.isMenuOpen() && controller.menuItems()[(size_t) controller.menuRow()].name == "Module", "and back to the Module row");
+            // Under Module: Engine, Type and Preset step through sounds directly.
+            rows = controller.menuItems();
+            expect(rows[1].name == "Engine" && rows[1].value == "Super Saw" && rows[2].name == "Type" && rows[3].name == "Preset");
+            tap(controller, Button::Down);
+            tap(controller, Button::Down);   // Type
+            tap(controller, Button::Right);
+            const auto* moved = findSound(song.getGroove().tracks[2].sound);
+            expect(engineOf(*moved) == "Super Saw" && moved->category != "Pumping", "the next Super Saw type");
+            tap(controller, Button::A);       // lists that engine's types
+            expect(controller.menuItems()[(size_t) controller.menuRow()].name == moved->category);
+            tap(controller, Button::B);
+            expectEquals(controller.menuRow(), 2, "B returns to the Type row");
+            song.setSound(5, *findSound("Hyper Pad"));
+            expect(song.mixer(5).name == "Super Saw 2", "a second Super Saw is numbered");
+        }
+
         beginTest("The Scenes page switches between one scene and the whole song");
         tap(c, Button::R3);
         expect(s.isSongMode() && !s.isPlaying());
@@ -742,7 +985,8 @@ struct CouchTests : juce::UnitTest
         beginTest("Groove previews cancel cleanly and applying a scene is undoable");
         const auto beforePreview = s.getGroove();
         const auto beforeTempo = s.getBpm();
-        tap(c, Button::Back); tap(c, Button::Down); tap(c, Button::A);
+        for (auto& item : c.menuItems()) expect(item.name != "Groove library");
+        tap(c, Button::Up); tap(c, Button::A); tap(c, Button::A); tap(c, Button::A);
         tap(c, Button::RB); tap(c, Button::Right);
         expect(s.getGroove() == beforePreview && !s.needsSaving());
         expect(notesIn(s, 5, 0) > 0);
@@ -750,8 +994,10 @@ struct CouchTests : juce::UnitTest
         expectEquals(notesIn(s, 5, 0), 0);
         expect(!s.needsSaving() && !s.canUndo());
         expectEquals(s.getBpm(), beforeTempo);
-        tap(c, Button::Back); tap(c, Button::Down); tap(c, Button::A);
         tap(c, Button::A);
+        tap(c, Button::A);
+        tap(c, Button::B);
+        tap(c, Button::Down);
         expect(pattern(5).preset >= 0);
         const double presetTempo = Library::style(pattern(5).preset).bpm;
         expectEquals(s.getBpm(), presetTempo);
@@ -773,9 +1019,10 @@ struct CouchTests : juce::UnitTest
             return -1;
         };
         const int originalPitch = bassPitch();
-        tap(c, Button::Back);
-        tap(c, Button::Down);
-        tap(c, Button::Down);
+        tap(c, Button::Left);
+        tap(c, Button::A);
+        for (int i = 0; i < 5; ++i) tap(c, Button::Down);   // past Module, Engine, Type, Preset and Pattern length
+        expect(c.menuItems()[(size_t) c.menuRow()].name == "Octave");
         tap(c, Button::Right);
         tap(c, Button::B);
         expectEquals(bassPitch(), originalPitch + 12);
@@ -791,6 +1038,13 @@ struct CouchTests : juce::UnitTest
         beginTest("Controller tuning and undo keep the pattern intact");
         const auto original = s.getGroove();
         tap(c, Button::Back);
+        const auto pageBeforeMenu = c.page();
+        tap(c, Button::Down);
+        tap(c, Button::LT);
+        expect(c.menuItems().front().name == "Tempo");
+        expectEquals(c.menuRow(), 0);
+        tap(c, Button::RT);
+        expect(c.page() == pageBeforeMenu);
         for (int i = 0; i < (int) c.menuItems().size() && c.menuItems()[(size_t) c.menuRow()].name != "Tuning"; ++i)
             tap(c, Button::Down);
         tap(c, Button::Left); tap(c, Button::Left);
@@ -799,33 +1053,90 @@ struct CouchTests : juce::UnitTest
         tap(c, Button::L3); tap(c, Button::L3);
         expect(s.getGroove() == original);
 
-        beginTest("Controller-only kit browsing, surprise, pad preview and master switch");
+        beginTest("The Sound page only shapes: pads, preview and the master switch");
         tap(c, Button::LT);
         tap(c, Button::B);
         expect(s.hugeEnabled());
         tap(c, Button::B);
         expect(!s.hugeEnabled());
         tap(c, Button::LT);
-        tap(c, Button::Y);
-        expectEquals(s.getGroove().tracks[0].sound, juce::String("Basement Pressure"));
-        const auto notesBefore = pattern(0);
-        tap(c, Button::B);
-        expect(s.getGroove().tracks[0].sound != "Basement Pressure" && pattern(0) == notesBefore);
-        c.button(Button::A, true);
-        tap(c, Button::Up);
+        expect(c.page() == Couch::Page::Sound);
+        // The Sound page shapes the sound; only the track header chooses it.
+        const auto soundBefore = s.getGroove().tracks[0].sound;
+        for (auto b : { Button::X, Button::Y, Button::B, Button::Left, Button::Right })
+            tap(c, b);
+        expectEquals(s.getGroove().tracks[0].sound, soundBefore);
+        expectEquals(c.cursorPitch(), kFirstDrumNote, "left and right pick the pad instead: one each way");
+        tap(c, Button::Right);
         expectEquals(c.cursorPitch(), kFirstDrumNote + 1);
+        c.button(Button::A, true);
         tap(c, Button::Down);
+        expectEquals(c.cursorPitch(), kFirstDrumNote);
         c.button(Button::A, false);
         tap(c, Button::RT);
         tap(c, Button::RT);
         s.newSong();
 
+        beginTest("Wizard keeps the slicer simple and Goblin reveals playback controls");
+        {
+            const auto before = s.getGroove();
+            Couch controller(s);
+            auto openSlicer = [&]
+            {
+                for (auto b : { Button::Back, Button::RT, Button::A }) tap(controller, b);
+            };
+            auto toggleMode = [&]
+            {
+                for (auto b : { Button::Back, Button::Back, Button::LT, Button::LT, Button::Down, Button::A, Button::Back })
+                    tap(controller, b);
+            };
+            openSlicer();
+            expect(controller.menuItems().back().name == "Pitch");
+            toggleMode();
+            openSlicer();
+            expect(controller.menuItems().back().name == "Resolution");
+            toggleMode();
+            expect(s.getGroove() == before);
+        }
+        beginTest("Module changes restore the original notes and octave after saving");
+        {
+            auto song = s.getGroove();
+            song.scenes[0].patterns[3].add({ 2, 4, 65, 96 });
+            song.scenes[0].octaves[3] = 1;
+            const auto originalPart = song.scenes[0].patterns[3];
+            song.switchModule(3, Module::Drums);
+            expect(song.scenes[0].patterns[3].notes.empty());
+            song = Groove::fromTree(song.toTree());
+            song.switchModule(3, Module::Instrument);
+            expect(song.scenes[0].patterns[3] == originalPart);
+            expectEquals(song.scenes[0].octaves[3], 1);
+        }
+        beginTest("Beat detection follows attacks and the slicer falls back to a regular grid");
+        {
+            Breaks sample;
+            sample.rate = 10000;
+            sample.length = 4;
+            sample.audio.setSize(1, 40000);
+            sample.audio.clear();
+            for (int beat = 0; beat < 8; ++beat) sample.audio.setSample(0, beat * 5000, .8f);
+            expectEquals(sample.estimateBars(90), 2);
+            sample.audio.setSample(0, 2660, .8f);
+            sample.analyse();
+            expect(std::abs(sample.boundaries[1] - 2660) <= 20);
+            sample.transients = false;
+            sample.analyse();
+            expectEquals(sample.boundaries[1], 2500);
+            sample.gritty = true;
+            sample.colour(sample.audio);
+            expectWithinAbsoluteError(sample.audio.getSample(0, 0), 1638.f / 2048, .00001f);
+        }
         beginTest("Video links accept IDs and YouTube hosts only");
         expectEquals(VideoImport::videoID("https://youtu.be/abcdEF_12-3?t=9"), juce::String("abcdEF_12-3"));
         expectEquals(VideoImport::videoID("https://www.youtube.com/watch?v=abcdEF_12-3"), juce::String("abcdEF_12-3"));
         expect(VideoImport::videoID("https://example.org/watch?v=abcdEF_12-3").isEmpty());
         beginTest("Cut a break, remix it, undo and reopen with the audio");
         tap(c, Button::Back);
+        tap(c, Button::RT);
         for (int i = 0; i < (int) c.menuItems().size() && c.menuItems()[(size_t) c.menuRow()].name != "Break slicer"; ++i)
             tap(c, Button::Down);
         tap(c, Button::A);
@@ -852,6 +1163,40 @@ struct CouchTests : juce::UnitTest
         s.newSong();
         tap(c, Button::LT);
 
+        beginTest("Goblin beat one rotates only the selected pattern and preserves wrapped sustains");
+        {
+            s.setSetting("KushWizard", "1");
+            Couch editor(s);
+            tap(editor, Button::RT);
+            const int pad = editor.cursorPitch();
+            const auto previous = s.getGroove();
+            s.edit([&](Groove& g)
+            {
+                auto& part = g.scenes[0].patterns[0];
+                part = {};
+                part.add({ 4, 2, pad, 100 });
+                part.add({ 2, 5, pad + 1, 80 });
+            });
+            const auto before = s.getGroove();
+            for (int i = 0; i < 5; ++i) tap(editor, Button::Right);
+            tap(editor, Button::X);
+            expect(editor.isMenuOpen() && editor.menuItems().front().name == "Set as beat one");
+            tap(editor, Button::A);
+            expectEquals(editor.cursorStep(), 0);
+            expect(pattern(0).at(0, pad) && pattern(0).at(14, pad + 1) && pattern(0).at(0, pad + 1));
+            expect(pattern(1) == before.scenes[0].patterns[1]);
+            expect(s.undo() && s.getGroove() == before);
+            for (int i = 0; i < 4; ++i) tap(editor, Button::Right);
+            tap(editor, Button::X);
+            tap(editor, Button::Down);
+            tap(editor, Button::Down);
+            tap(editor, Button::Right);
+            expect(pattern(0).at(4, pad) && pattern(0).at(4, pad)->velocity == 101);
+            tap(editor, Button::B);
+            expect(s.undo() && s.getGroove() == before);
+            expect(s.undo() && s.getGroove() == previous);
+            s.setSetting("KushWizard", "0");
+        }
         beginTest("Drum steps: place, accent, paint, remove, undo");
         tap(c, Button::RT);
         expect(c.page() == Couch::Page::Steps);
@@ -937,7 +1282,8 @@ struct CouchTests : juce::UnitTest
             expect(!c.hints().empty());
             expect(juce::isPositiveAndBelow(c.track(), kTracks) && juce::isPositiveAndBelow(c.cursorPitch(), 128));
         }
-        expect(Groove::fromTree(s.getGroove().toTree()) == s.getGroove(), "and leaves a song that saves");
+        const auto restoredSong = Groove::fromTree(s.getGroove().toTree());
+        expect(restoredSong == s.getGroove(), "and leaves a song that saves");
     }
 };
 static CouchTests couchTests;
@@ -1158,16 +1504,24 @@ struct VisualsTests : juce::UnitTest
             r.update(1.0 / 60.0, meters, 0.8f, 0.9f, scope, true, 0.5f, 0.3f, true);
         expect(r.bass > 0.3f && r.energy > 0.3f && r.stereo > 0.2f && r.filterGlow > 0.3f);
 
+        expect(r.scopeMix > .5f);
         meters.fill(0.0f);
         scope.clear();
         for (int f = 0; f < 90; ++f)
             r.update(1.0 / 60.0, meters, 0.0f, 0.0f, scope, false, 0.0f, 0.0f, false);
+        expect(r.scopeMix == 0.f);
         expect(r.energy < 0.05f && r.bass < 0.05f && r.filterGlow < 0.05f);
 
         beginTest("Eyecandy menu mode cycles cleanly");
         Session s;
         Couch c(s);
         expectEquals(c.visualMode(), 1);
+        for (auto button : { Button::Back, Button::LT, Button::LT })
+        {
+            c.button(button, true);
+            c.button(button, false);
+        }
+        expect(c.menuItems().front().name == "Feel the kick");
         for (auto& item : c.menuItems())
             if (item.name == "Eyecandy")
             {
@@ -1178,6 +1532,42 @@ struct VisualsTests : juce::UnitTest
                 item.change(1);
                 expectEquals(c.visualMode(), 1);
             }
+
+        beginTest("Goblin and Wizard mode graphics render distinct mascots and flourish hooks");
+        {
+            juce::String lastFlourish;
+            c.onFlourish = [&](const juce::String& kind) { lastFlourish = kind; };
+            const bool initial = c.isAdvanced();
+            c.toggleMode();
+            expect(c.isAdvanced() == !initial && c.isWizard() == initial, "toggleMode flips the mode");
+            expectEquals(lastFlourish, juce::String(c.isAdvanced() ? "mode:goblin" : "mode:wizard"), "Goblin is the advanced mode");
+            c.toggleMode();
+            expect(c.isAdvanced() == initial, "toggleMode restores the mode");
+
+            // Verify pixel mascot, glinting border and dripping slime paint cleanly to an image
+            auto renderMode = [&](bool wizard)
+            {
+                juce::Image img(juce::Image::ARGB, 240, 140, true);
+                juce::Graphics g(img);
+                AudioReactor ar;
+                ar.clock = 1.35;
+                ar.kickPulse = 0.7f;
+                ar.bass = 0.6f;
+                ModeGraphics::paintModeShowcaseCard(g, { 8.0f, 8.0f, 224.0f, 124.0f }, wizard, ar, true,
+                                                    juce::Colour(0xff0d0a14), juce::Colour(0xff1a1526),
+                                                    juce::Colour(0xfff4effc), juce::Colour(0xffb4aaca),
+                                                    juce::Colour(0xff8be78b), juce::Colour(0xff6a3ec4), 1.0f);
+                return img;
+            };
+            const auto goblinImg = renderMode(false);
+            const auto wizardImg = renderMode(true);
+            int diffPixels = 0;
+            for (int y = 0; y < goblinImg.getHeight(); y += 2)
+                for (int x = 0; x < goblinImg.getWidth(); x += 2)
+                    if (goblinImg.getPixelAt(x, y) != wizardImg.getPixelAt(x, y))
+                        ++diffPixels;
+            expect(diffPixels > 400, "Goblin and Wizard mode showcases render distinct pixel artwork");
+        }
     }
 };
 static VisualsTests visualsTests;

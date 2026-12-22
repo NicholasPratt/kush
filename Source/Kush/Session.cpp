@@ -132,6 +132,19 @@ namespace Kush
                     setControl(*instrument, "concertA", (float) groove.concertA);
         }
 
+        // Each track is named after what plays in it. A second track with the same instrument gets a number.
+        juce::StringArray names;
+        for (int t = 0; t < kTracks; ++t)
+        {
+            const auto name = instrumentName(t);
+            int same = 1;
+            for (auto& earlier : names)
+                if (earlier == name) ++same;
+            names.add(name);
+            const auto label = same > 1 ? name + " " + juce::String(same) : name;
+            if (mixer(t).name != label) mixer(t).name = label;
+        }
+
         // Every scene has a clip on every track, even with nothing in it, so writing the first
         // note into one changes a clip's notes and not the shape of what's playing.
         const auto next = layout();
@@ -167,7 +180,7 @@ namespace Kush
         {
             const auto& a = groove.scenes[(size_t) i];
             const auto& b = rendered.scenes[(size_t) i];
-            audioChanged |= a.audioFile != b.audioFile || a.loopBars != b.loopBars || a.steps() != b.steps();
+            audioChanged |= a.loop(-1) != b.loop(-1) || a.loops != b.loops || a.steps() != b.steps();
         }
         if (audioChanged) renderAudio();
         rendered = groove;
@@ -176,9 +189,19 @@ namespace Kush
             loopCurrent();
     }
 
-    bool Session::startLoopRecording(int slot, int bars, juce::String& error)
+    bool Session::startLoopRecording(int slot, int bars, juce::String& error, int lane, bool overdub)
     {
         if (capture || !juce::isPositiveAndBelow(slot, kScenes)) return false;
+        if (lane < -1 || lane >= kTracks) return false;
+        const auto& loop = std::as_const(groove.scenes[(size_t) slot]).loop(lane);
+        if (overdub)
+        {
+            if (!loop.layers() || loop.layers() >= 4) { error = "Choose a loop with space for another layer"; return false; }
+            bars = loop.loopBars ? loop.loopBars : loop.audioBars;
+        }
+        captureScene = slot;
+        captureLane = lane;
+        addingLayer = overdub;
         auto& devices = engine.getDeviceManager();
         auto* device = devices.getCurrentAudioDevice();
         const int inputs = device ? std::min(2, device->getActiveInputChannels().countNumberOfSetBits()) : 0;
@@ -238,15 +261,21 @@ namespace Kush
         const int bars = juce::jlimit(1, captureBars, (int) std::ceil((double) frames * captureBars / total));
         edit([&](Groove& g)
         {
-            auto& slot = g.scenes[(size_t) scene];
-            slot.audioFile = takeFile.getFileName();
-            slot.audioBars = slot.loopBars = bars;
+            auto& slot = g.scenes[(size_t) captureScene].loop(captureLane);
+            if (addingLayer)
+                slot.overdubs[(size_t) slot.layers() - 1] = takeFile.getFileName();
+            else
+            {
+                slot = {};
+                slot.audioFile = takeFile.getFileName();
+                slot.audioBars = slot.loopBars = bars;
+            }
         });
         play();
         return "Recorded " + juce::String(bars) + (bars == 1 ? " bar" : " bars");
     }
 
-    bool Session::importLoop(int slotIndex, const juce::File& file, juce::String& error)
+    bool Session::importLoop(int slotIndex, const juce::File& file, juce::String& error, int lane)
     {
         juce::AudioFormatManager formats;
         formats.registerBasicFormats();
@@ -256,7 +285,7 @@ namespace Kush
             error = "Cannot read audio";
             return false;
         }
-        if (!juce::isPositiveAndBelow(slotIndex, kScenes)) return false;
+        if (!juce::isPositiveAndBelow(slotIndex, kScenes) || lane < -1 || lane >= kTracks) return false;
         if (project.isUntitled() && !save(error)) return false;
         const auto folder = project.getAudioFolder();
         auto target = folder.getNonexistentChildFile(file.getFileNameWithoutExtension(), file.getFileExtension());
@@ -269,7 +298,8 @@ namespace Kush
             (int) std::ceil(reader->lengthInSamples / reader->sampleRate * getBpm() / 240.0));
         edit([&](Groove& g)
         {
-            auto& slot = g.scenes[(size_t) slotIndex];
+            auto& slot = g.scenes[(size_t) slotIndex].loop(lane);
+            slot = {};
             slot.audioFile = target.getFileName();
             slot.audioBars = slot.loopBars = bars;
         });
@@ -287,30 +317,44 @@ namespace Kush
             const auto clips = lane->getClips();
             for (int i = clips.size(); --i >= 0;) clips[i]->removeFromParent();
         }
-        for (auto place : placed)
+        for (int t = 0; t < kTracks; ++t)
         {
-            const auto& slot = groove.scenes[(size_t) place.scene];
-            if (slot.audioFile.isEmpty() || slot.audioFile.containsAnyOf("/\\:")) continue;
-            const auto file = project.getAudioFolder().getChildFile(slot.audioFile);
-            if (!file.existsAsFile()) continue;
-            if (!lane)
+            auto clips = engine.getAudioTrack(t)->getClips();
+            for (auto* clip : clips)
+                if ((bool) clip->state["kushLayer"]) clip->removeFromParent();
+        }
+        for (auto place : placed)
+        for (int t = -1; t < kTracks; ++t)
+        {
+            const auto& slot = std::as_const(groove.scenes[(size_t) place.scene]).loop(t);
+            if (!slot.layers()) continue;
+            if (t < 0 && !lane)
             {
                 lane = edit.insertNewAudioTrack(te::TrackInsertPoint::getEndOfTracks(edit), nullptr, false).get();
                 if (!lane) return;
                 lane->state.setProperty("kushLooper", true, nullptr);
                 lane->setName("Looper");
             }
-            const double end = place.beat + sceneBeats(place.scene) * place.repeats;
-            const double stride = slot.loopBars ? slot.loopBars * 4.0 : end - place.beat;
-            // Explicit boundaries leave silence after a short file until the next downbeat.
-            for (double beat = place.beat; beat < end; beat += stride)
+            auto* destination = t < 0 ? lane : engine.getAudioTrack(t);
+            for (int layer = 0; layer < slot.layers(); ++layer)
             {
-                const te::ClipPosition range { { timeAt(beat), timeAt(std::min(end, beat + stride)) }, {} };
-                if (auto clip = lane->insertWaveClip(file.getFileNameWithoutExtension(), file, range, false))
+                const auto& name = layer ? slot.overdubs[(size_t) layer - 1] : slot.audioFile;
+                if (slot.muted[(size_t) layer] || name.isEmpty() || name.containsAnyOf("/\\:")) continue;
+                const auto file = project.getAudioFolder().getChildFile(name);
+                if (!file.existsAsFile()) continue;
+                const double end = place.beat + sceneBeats(place.scene) * place.repeats;
+                const double stride = slot.loopBars ? slot.loopBars * 4.0 : end - place.beat;
+                // Explicit boundaries leave silence after a short file until the next downbeat.
+                for (double beat = place.beat; beat < end; beat += stride)
                 {
-                    clip->getSourceFileReference().setToFile(file, te::SourceFileReference::PathStyle::chooseBest, false);
-                    clip->setAutoTempo(false);
-                    clip->setGainDB(0);
+                    const te::ClipPosition range { { timeAt(beat), timeAt(std::min(end, beat + stride)) }, {} };
+                    if (auto clip = destination->insertWaveClip(file.getFileNameWithoutExtension(), file, range, false))
+                    {
+                        clip->getSourceFileReference().setToFile(file, te::SourceFileReference::PathStyle::chooseBest, false);
+                        clip->setAutoTempo(false);
+                        clip->state.setProperty("kushLayer", true, nullptr);
+                        clip->setGainDB(0);
+                    }
                 }
             }
         }
@@ -348,6 +392,7 @@ namespace Kush
 
         auto& sequence = clip->getSequence();
         sequence.clear(nullptr);
+        if (groove.tracks[(size_t) trackIndex].module() == Module::Looper) return;
         const auto& pattern = playingScene(place.scene).patterns[(size_t) trackIndex];
         if (pattern.notes.empty())
             return;
@@ -540,12 +585,37 @@ namespace Kush
 
     void Session::setSound(int track, const Sound& sound)
     {
-        edit([&](Groove& g) { g.tracks[(size_t) track] = { sound.name, sound.drums }; });
+        edit([&](Groove& g)
+        {
+            g.switchModule(track, sound.drums ? Module::Drums : Module::Instrument);
+            g.tracks[(size_t) track].sound = sound.name;
+        });
+    }
+
+    juce::String Session::instrumentName(int track) const
+    {
+        const auto& wanted = groove.tracks[(size_t) track];
+        switch (wanted.module())
+        {
+            case Module::Looper: return "Looper";
+            case Module::Slicer: return "Slicer";
+            case Module::Instrument:
+            case Module::Drums: break;
+        }
+        if (const auto* sound = findSound(wanted.sound))
+            return engineOf(*sound);
+        return wanted.drums ? "Drum Kit" : "Analog";
     }
 
     void Session::applySound(int track)
     {
         auto& wanted = groove.tracks[(size_t) track];
+        if (wanted.module() == Module::Looper)
+        {
+            engine.removeInstrument(track);
+            appliedSounds[(size_t) track] = wanted.sound;
+            return;
+        }
         const auto* sound = findSound(wanted.sound);
         if (sound == nullptr)   // from a newer Kush
             sound = findSound(wanted.drums ? "Warehouse Kit" : "Acid Drip");
@@ -572,6 +642,8 @@ namespace Kush
                         return;
                 }
             }
+            else if (wanted.sound == "Break empty")
+                drums->loadFactoryKit(DrumSampler::FactoryKit::empty);
             else if (drums->getFactoryKit() != kit)
                 drums->loadFactoryKit(kit);
         }
@@ -582,12 +654,16 @@ namespace Kush
         if (sound->category == "Break slicer")
         {
             auto* drums = static_cast<DrumSampler*>(plugin);
-            const auto seconds = drums->getPadSample(0)->lengthSeconds();
-            const auto tune = juce::jlimit(-24.f, 24.f, (float) (12 * std::log2(seconds * getBpm() / 15)));
+            const auto settings = exportsFolder().getChildFile("Slices").getChildFile(wanted.sound).getChildFile("playback.txt");
+            const auto values = juce::StringArray::fromLines(settings.loadFileAsString());
+            const bool configured = values.size() >= 3 && values[0].getDoubleValue() > 0;
+            const auto seconds = configured ? values[0].getDoubleValue() : drums->getPadSample(0)->lengthSeconds();
+            const int pitch = configured ? values[1].getIntValue() : 0;
+            const auto tune = juce::jlimit(-24.f, 24.f, (float) (12 * std::log2(seconds * getBpm() / 15) + pitch));
             for (auto& pad : drums->pads)
             {
                 pad.tune->setParameter(tune, juce::sendNotification);
-                pad.choke->setParameter(1, juce::sendNotification);
+                pad.choke->setParameter(configured && values[2] == "poly" ? 0.f : 1.f, juce::sendNotification);
             }
         }
         appliedSounds[(size_t) track] = wanted.sound;
@@ -633,23 +709,33 @@ namespace Kush
         return result;
     }
 
-    std::vector<Session::Macro> Session::getMacros(int track, int drumRow)
+    std::vector<Session::Macro> Session::getMacros(int track, int drumRow, bool deep)
     {
         std::vector<Macro> macros;
         auto* plugin = engine.getInstrument(track);
         const auto add = [&](const char* name, te::AutomatableParameter* p)
         {
+            const auto range = p->valueRange;
+            const float span = range.end - range.start;
+            // Switches and lists step a whole choice at a time.
+            const float step = range.interval >= 1.f && span > 0 && span <= 16 ? 1.f / span : .04f;
             macros.push_back({ name, [p] { return normalised(p); },
                                [this, p](float v) { setNormalised(p, v); changed(); },
-                               [p] { return p->getCurrentValueAsStringWithLabel(); } });
+                               [p] { return p->getCurrentValueAsStringWithLabel(); }, step });
         };
         if (auto* synth = dynamic_cast<AnalogSynth*>(plugin))
         {
             const int mode = juce::roundToInt(synth->pocketMode->getCurrentValue());
             add("Brightness", synth->cutoff);
             add("Bite", synth->resonance);
-            add(mode == 3 ? "Wobble" : mode == 2 ? "Fullness" : mode == 1 ? "Growl" : "Punch", synth->envAmount);
-            if (mode == 3)
+            // What the engine's depth and character controls do, by engine (PocketFM::Mode).
+            static const char* depthNames[] { "Punch", "Growl", "Fullness", "Wobble", "Detune", "Motion", "Octaves", "Ring" };
+            static const char* characterNames[] { "", "", "Shimmer", "", "Width", "Sub", "Ensemble", "Pick" };
+            const int kind = juce::jlimit(0, 7, mode);
+            add(depthNames[kind], synth->envAmount);
+            if (kind >= PocketFM::SuperSaw)
+                add(characterNames[kind], synth->character);
+            else if (mode == 3)
             {
                 add("Wub speed", synth->character);
                 auto* speed = synth->character;
@@ -658,6 +744,7 @@ namespace Kush
                     static const char* labels[] { "4 beats", "2 beats", "1 beat", "2/3 beat", "1/2 beat", "1/3 beat", "1/4 beat", "1/6 beat", "1/8 beat" };
                     return juce::String(labels[PocketFM::Synth::speedIndex(speed->getCurrentValue())]);
                 };
+                macros.back().step = .125f;
             }
             else if (mode == 2) add("Shimmer", synth->character);
             else if (mode == 1) add("Colour", synth->fmRatio);
@@ -666,6 +753,33 @@ namespace Kush
             add("Fade down", synth->decay);
             add("Hold level", synth->sustain);
             add("Fade out", synth->release);
+            add("Pump", synth->pump);
+            add("Pump rate", synth->pumpRate);
+            if (deep && kind == 0)
+            {
+                // The analog voice itself: oscillators, filter, modulation and chorus.
+                add("Saw", synth->saw);
+                add("Pulse", synth->pulse);
+                add("Pulse width", synth->pwm);
+                add("PWM source", synth->pwmSource);
+                add("Sub", synth->sub);
+                add("Noise", synth->noise);
+                add("Range", synth->range);
+                add("Low cut", synth->hpf);
+                add("Key follow", synth->keyFollow);
+                add("Invert env", synth->envInvert);
+                add("Filter LFO", synth->lfoAmount);
+                add("Vibrato", synth->lfoPitch);
+                add("LFO rate", synth->lfoRate);
+                add("LFO delay", synth->lfoDelay);
+                add("LFO shape", synth->lfoShape);
+                add("Voices", synth->voiceMode);
+                add("Chorus", synth->chorus);
+                add("Env type", synth->envModel);
+                add("Hiss & hum", synth->analog);
+            }
+            else if (deep)
+                add("Volume", synth->volume);   // the Pocket engines' own shape is already above
         }
         else if (auto* drums = dynamic_cast<DrumSampler*>(plugin))
         {
@@ -681,6 +795,16 @@ namespace Kush
             add("Distortion", pad.distortion);
             add("Level", pad.level);
             add("Pan", pad.pan);
+            if (deep)
+            {
+                // The pad's own mix and shape: its channel in the drum mixer, or one slice of a break.
+                add("Attack", pad.attack);
+                add("Choke", pad.choke);
+                add("Reverb send", pad.sends[0]);
+                add("Echo send", pad.sends[1]);
+                add("Kit volume", drums->volume);
+                add("Touch", drums->velocity);
+            }
         }
         else if (auto* keys = dynamic_cast<KeySampler*>(plugin))
         {
@@ -689,6 +813,15 @@ namespace Kush
             add("Decay", keys->decay);
             add("Sustain", keys->sustain);
             add("Release", keys->release);
+            if (deep)
+            {
+                add("Fine tune", keys->fine);
+                add("Start", keys->start);
+                add("Loop", keys->loop);
+                add("Loop start", keys->loopStart);
+                add("Touch", keys->velocity);
+                add("Volume", keys->volume);
+            }
         }
 
         // Effects that do nothing at zero are switched off there, so they cost nothing.
@@ -890,11 +1023,12 @@ namespace Kush
         songMode = false;
         placed.clear();
         groove = Groove::fromTree(project.getEdit().state.getChildWithName(Groove::treeType));
+        const bool adopted = groove.adoptSceneAudio() >= 0;   // songs from before the Audio row became a slot
         songName = folder.getFileName();
         for (int t = 0; t < kTracks; ++t)   // the instruments come back with the Edit, tweaks and all
-            appliedSounds[(size_t) t] = engine.getInstrument(t) != nullptr ? groove.tracks[(size_t) t].sound : juce::String();
+            appliedSounds[(size_t) t] = engine.getInstrument(t) != nullptr && groove.tracks[(size_t) t].module() != Module::Looper ? groove.tracks[(size_t) t].sound : juce::String();
         render(true);
-        touched = recovery;
+        touched = recovery || adopted;
         rememberSong();
         return true;
     }

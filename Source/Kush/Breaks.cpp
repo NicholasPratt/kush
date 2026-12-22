@@ -19,8 +19,9 @@ namespace Kush
         read(bpm);
     }
 
-    void Breaks::read(double bpm)
+    void Breaks::read(double bpm, bool detect)
     {
+        if (detect) { bars = 1; start = 0; }
         audio.setSize(0, 0);
         peaks.fill(0);
         duration = 0;
@@ -50,7 +51,13 @@ namespace Kush
             rate = reader->sampleRate;
             duration = (double) reader->lengthInSamples / rate;
             if (duration < .16) return;
-            length = juce::jlimit(.16, juce::jmin(duration, 16.), length);
+            if (detect)
+            {
+                // Prefer the entire loop when it fits. Start long recordings on a four-bar phrase.
+                length = duration <= 32 ? duration : std::min(32., 960 / bpm);
+                bars = juce::jlimit(1, 16, juce::roundToInt(length * bpm / 240));
+            }
+            length = juce::jlimit(.16, juce::jmin(duration, 32.), length);
             start = juce::jlimit(0., duration - length, start);
             audio.setSize(juce::jmin(2, (int) reader->numChannels), (int) (rate * length));
             if (!reader->read(&audio, 0, audio.getNumSamples(), (juce::int64) (start * rate), true, true))
@@ -58,8 +65,80 @@ namespace Kush
         }
         const int count = audio.getNumSamples();
         if (!count) return;
+        if (detect && selected) bars = estimateBars(bpm);
+        analyse();
         for (int i = 0; i < (int) peaks.size(); ++i)
             peaks[(size_t) i] = audio.getMagnitude((int) ((double) count * i / 320), count / 320);
+    }
+
+    int Breaks::estimateBars(double bpm) const
+    {
+        // Score whole-bar interpretations of a loop using the repeating attack envelope.
+        // The song tempo breaks half-time ties and is the fallback for sustained sounds.
+        const int hop = std::max(1, (int) (rate * .005));
+        const int n = audio.getNumSamples() / hop;
+        std::vector<double> attacks((size_t) n);
+        double energy = 0, last = 0;
+        for (int i = 0; i < n; ++i)
+        {
+            const double level = audio.getMagnitude(i * hop, hop);
+            const double onset = std::max(0., level - last);
+            attacks[(size_t) i] = onset;
+            energy += onset * onset;
+            last = level;
+        }
+        int best = std::clamp(juce::roundToInt(length * bpm / 240), 1, 16);
+        if (energy < .001 || length < 1.) return best;
+        double score = -1;
+        for (int candidate = 1; candidate <= 16; ++candidate)
+        {
+            const double tempo = candidate * 240 / length;
+            if (tempo < 60 || tempo > 200) continue;
+            const int period = juce::roundToInt((double) n / (candidate * 4));
+            double match = 0;
+            for (int lag = period - 2; lag <= period + 2; ++lag)
+            {
+                double sum = 0;
+                for (int i = lag; i < n; ++i)
+                    sum += attacks[(size_t) i] * attacks[(size_t) (i - lag)];
+                match = std::max(match, sum / energy);
+            }
+            const double value = match - .35 * std::abs(std::log2(tempo / bpm));
+            if (value > score) { score = value; best = candidate; }
+        }
+        return best;
+    }
+
+    void Breaks::analyse()
+    {
+        const int samples = audio.getNumSamples();
+        for (int i = 0; i <= 16; ++i) boundaries[(size_t) i] = samples * i / 16;
+        if (!transients || samples < 48) return;
+        // Snap to the strongest attack near each division. Disjoint windows keep every pad playable.
+        const int hop = std::max(1, (int) (rate * .002));
+        const int radius = samples / 48;
+        for (int i = 1; i < 16; ++i)
+        {
+            const int centre = boundaries[(size_t) i];
+            float best = .025f;
+            for (int n = centre - radius; n <= centre + radius; n += hop)
+            {
+                const float rise = audio.getMagnitude(n, hop) - audio.getMagnitude(n - hop, hop);
+                const float score = rise * (1.f - .5f * (float) std::abs(n - centre) / (float) radius);
+                if (score > best) { best = score; boundaries[(size_t) i] = n; }
+            }
+        }
+    }
+
+    void Breaks::colour(juce::AudioBuffer<float>& buffer) const
+    {
+        if (!gritty) return;
+        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+        {
+            auto* data = buffer.getWritePointer(ch);
+            for (int i = 0; i < buffer.getNumSamples(); ++i)
+                data[i] = std::clamp(std::round(data[i] * 2048.f), -2048.f, 2047.f) / 2048.f;
+        }
     }
 
     juce::String Breaks::saveSlices(const juce::File& library) const
@@ -70,8 +149,8 @@ namespace Kush
         if (folder.createDirectory().failed()) return {};
         for (int pad = 0; pad < 16; ++pad)
         {
-            const int begin = audio.getNumSamples() * pad / 16;
-            const int count = audio.getNumSamples() * (pad + 1) / 16 - begin;
+            const int begin = boundaries[(size_t) pad];
+            const int count = boundaries[(size_t) pad + 1] - begin;
             juce::AudioBuffer<float> slice(audio.getNumChannels(), count);
             const int edge = juce::jmin(count / 4, (int) (.001 * rate));
             for (int ch = 0; ch < audio.getNumChannels(); ++ch)
@@ -80,6 +159,7 @@ namespace Kush
                 slice.applyGainRamp(ch, 0, edge, 0, 1);
                 slice.applyGainRamp(ch, count - edge, edge, 1, 0);
             }
+            colour(slice);
             const auto file = folder.getChildFile(juce::String(pad) + ".wav");
             std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
             auto writer = juce::WavAudioFormat().createWriterFor(stream, juce::AudioFormatWriterOptions()
@@ -92,6 +172,8 @@ namespace Kush
                 return {};
             }
         }
+        const auto settings = juce::String(length / (16 * bars), 10) + "\n" + juce::String(pitch) + (mono ? "\nmono" : "\npoly");
+        if (!folder.getChildFile("playback.txt").replaceWithText(settings)) return {};
         return name;
     }
 

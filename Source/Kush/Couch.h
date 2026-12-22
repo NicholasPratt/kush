@@ -17,6 +17,7 @@ namespace Kush
     {
     public:
         explicit Couch(Session&);
+        ~Couch() { previewBreak(false); }
 
         enum class Page { Scenes, Steps, Jam, Sound, Mix };
         static constexpr int kPages = 5;
@@ -48,8 +49,11 @@ namespace Kush
         juce::String midiName;
         std::function<void(int)> selectMidi;
         std::function<void()> pairMidi, audioSettings, loadAudio;
+        /** The looper screen is showing: opened for one scene, or a looper track's Steps, Jam or Sound page. */
+        bool loopPage() const { return (looperOpen && isLooper()) || (isLooper() && currentPage != Page::Scenes && currentPage != Page::Mix); }
         int targetScene() const
         {
+            if (looperOpen) return looperScene;
             if (currentPage == Page::Scenes) return sceneColumn;
             if (currentPage == Page::Jam && session.isSongMode())
                 return menuOpen ? jamMenuScene : session.position().scene;
@@ -67,6 +71,11 @@ namespace Kush
         int theme() const { return themeIndex; }
         int visualMode() const { return visualModeIndex; }
         float visualIntensity() const { return visualModeIndex == 0 ? 0.0f : visualModeIndex == 1 ? 1.0f : 1.55f; }
+        /** Goblin Mode is the advanced one: every control. Wizard Mode (the default) keeps things simple. */
+        bool isAdvanced() const { return advanced; }
+        /** Whether the simple mode's wizard is on show: the look and name, not the controls. */
+        bool isWizard() const { return !advanced; }
+        void toggleMode();
 
         // Menu
         bool isBreak() const { return session.getGroove().tracks[(size_t) currentTrack].sound.startsWith("Break "); }
@@ -76,7 +85,12 @@ namespace Kush
         struct MenuItem { juce::String name, value; std::function<void(int)> change; std::function<void()> choose; };
         std::vector<MenuItem> menuItems();
         int menuRow() const { return menuCursor; }
-        juce::String menuTitle() const { return sceneMenu ? "Scene " + juce::String(sceneColumn + 1) : typing ? "YouTube   /   Enter video ID" : slicing ? "Break slicer" : choosingSong ? "Open a song" : juce::String(nameOf(currentPage)) + "  /  " + session.mixer(currentTrack).name + "  /  Scene " + juce::String(targetScene() + 1); }
+        /** The looper screen's rows: recording, layers and playback for the track (or scene audio) in the target scene. */
+        std::vector<MenuItem> looperItems();
+        int loopRow() const { return loopCursor; }
+        /** Shows the looper screen for the selected track in one scene. B leaves it. */
+        void openLooper(int scene);
+        juce::String menuTitle() const { return pickLevel > 0 ? (pickLevel == 1 ? juce::String("Choose an instrument") : pickLevel == 2 ? pickKind + "  /  Engines" : pickLevel == 3 ? pickEngine + "  /  Types" : pickEngine + "  /  " + pickType) : noteMenu ? "Note  /  Step " + juce::String(step + 1) : trackMenu && !slicing ? session.mixer(currentTrack).name + (isLooper() ? "  /  Looper  /  Scene " + juce::String(targetScene() + 1) : juce::String("  /  Track options")) : sceneMenu ? "Scene " + juce::String(sceneColumn + 1) : typing ? "YouTube   /   Enter video ID" : slicing ? "Break slicer" : choosingSong ? "Open a song" : juce::String(nameOf(currentPage)) + "  /  " + session.mixer(currentTrack).name + "  /  Scene " + juce::String(targetScene() + 1); }
 
         struct Hint { Button button; juce::String text; };
         std::vector<Hint> hints();
@@ -143,6 +157,25 @@ namespace Kush
         bool header = false, voices = false, copiedDrums = false, lengthMoved = false;
         static constexpr int voiceColumns = 5;
         int recordBars = 1;
+        bool advanced = false;
+        std::unique_ptr<juce::ResamplingAudioSource> previewSource;
+        juce::AudioSourcePlayer previewPlayer;
+        bool looperOpen = false;   // the looper screen, opened for looperScene from Scenes or the track menu
+        int looperScene = 0, loopCursor = 0;
+        // The sound browser in the track menu: 1 engines, 2 an engine's types, 3 the sounds of one type.
+        int pickLevel = 0;
+        juce::String pickKind, pickEngine, pickType;
+        std::vector<MenuItem> pickerItems();
+        void openPicker(int level);
+        int pickBase = 1, pickReturnRow = 0;   // where the browser was opened: B there returns to that track menu row
+        /** Engine (2), type (3) or preset (4) rows of the track menu: the next or previous one, heard at once. */
+        void stepSound(int level, int by);
+        void audition(const Sound&);
+        void closePickerLevel();
+        juce::String kindOfTrack() const;   // Synth, Drums, Sampler, Slicer or Looper
+        static juce::StringArray enginesOfKind(const juce::String& kind);
+        bool isLooper() const { return session.getGroove().tracks[(size_t) currentTrack].module() == Module::Looper; }
+        int loopLane() const { return currentTrack; }
         int voiceControl = 0, copiedOctave = 0, jamMenuScene = 0;
         std::optional<Pattern> clipboard;
 
@@ -175,12 +208,16 @@ namespace Kush
         bool typing = false, slicing = false;
         void chop();
         void previewBreak(bool);
-        bool sceneMenu = false;
+        bool noteMenu = false, sceneMenu = false, trackMenu = false, trackHeader = false;
         int tappedHeader = -1;
         double tapTime = 0;
         bool menuOpen = false, choosingSong = false;
         int themeIndex = 0;
         int visualModeIndex = 1;
+        enum class MenuTab { Music, Audio, Devices, Options, Song };
+        static constexpr const char* tabNames[] = { "Music", "Slicer", "Audio settings", "Options", "Song" };
+        MenuTab menuTab = MenuTab::Music;
+        bool showingTabs() const { return menuOpen && !noteMenu && !trackMenu && !sceneMenu && !typing && !slicing && !choosingSong && !browsing; }
         int menuCursor = 0;
         std::vector<juce::File> songs;
         juce::String messageText;

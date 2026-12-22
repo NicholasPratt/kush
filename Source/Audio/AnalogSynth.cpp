@@ -57,7 +57,7 @@ AnalogSynth::AnalogSynth(te::PluginCreationInfo info) : EffectPlugin(info)
 {
     concertA = addKnob("concertA", "Tuning", { 400.f, 480.f, 1.f }, 440.f,
                        [](float v) { return juce::String(v, 0) + " Hz"; }, "Tuning");
-    pocketMode = addChoice("pocketMode", "Engine", { "Analog", "Pocket FM", "Strings", "Wub" }, 0, "Voice");
+    pocketMode = addChoice("pocketMode", "Engine", { "Analog", "Pocket FM", "Strings", "Wub", "Super Saw", "Phat Pulse", "String Machine", "Karplus" }, 0, "Voice");
     character = addKnob("character", "Character", { 0.f, 1.f, .01f }, .5f, percentText, "Voice");
     fmRatio = addKnob("fmRatio", "Ratio", { .5f, 8.f, .01f }, 2.f,
                       [](float v) { return juce::String(v, 2); }, "Voice");
@@ -104,6 +104,8 @@ AnalogSynth::AnalogSynth(te::PluginCreationInfo info) : EffectPlugin(info)
     analog    = addKnob("analog", "Hiss & Hum", { 0.0f, 1.0f, 0.01f }, 0.0f, percentText, "Chorus & Output");
     volume    = addKnob("volume", "Volume", { -36.0f, 6.0f, 0.1f }, -6.0f,
                         [](float v) { return juce::String(v, 1) + " dB"; }, "Chorus & Output");
+    pump      = addKnob("pump", "Pump", { 0.0f, 1.0f, 0.01f }, 0.0f, percentText, "Chorus & Output");
+    pumpRate  = addChoice("pumpRate", "Pump Rate", pumpRateNames(), 0, "Chorus & Output");
 
     dsp = std::make_unique<Dsp>();
 }
@@ -114,6 +116,8 @@ bool AnalogSynth::isControlActive(const te::AutomatableParameter& p) const
 {
     if (&p == pwm || &p == pwmSource)
         return pulse->getCurrentValue() >= 0.05f;
+    if (&p == pumpRate)
+        return pump->getCurrentValue() > 0.0f;
     if (&p == glide)
         return choiceOf(*voiceMode) == Mono;
     if (&p == attack || &p == decay || &p == sustain || &p == release)
@@ -123,7 +127,7 @@ bool AnalogSynth::isControlActive(const te::AutomatableParameter& p) const
 
 void AnalogSynth::initialise(const te::PluginInitialisationInfo& info)
 {
-    fm = {};
+    fm.clear();
     maxBlock = juce::jmax(64, info.blockSizeSamples);
     auto& d = *dsp;
     // Set the rate before Reset sizes the mix bus and prepares each voice.
@@ -137,7 +141,7 @@ void AnalogSynth::initialise(const te::PluginInitialisationInfo& info)
 
 void AnalogSynth::reset()
 {
-    fm = {};
+    fm.clear();
     dsp->synth.AllNotesOff();
 }
 
@@ -231,7 +235,7 @@ void AnalogSynth::applyToBuffer(const te::PluginRenderContext& fc)
                     if (v.key == m.getNoteNumber()) v.released = true;
             }
             else if (m.isAllNotesOff() || m.isAllSoundOff())
-                fm = {};
+                fm.clear();
             return;
         }
         if (m.isNoteOn())
@@ -298,6 +302,7 @@ void AnalogSynth::applyToBuffer(const te::PluginRenderContext& fc)
             juce::FloatVectorOperations::multiply(o[ch], gain, until - done);
         done = until;
     }
+    applyPump(fc, out, stereo ? 2 : 1);
     if (!fc.isRendering && scope.active.load(std::memory_order_relaxed))
     {
         scope.push(out[0], out[0], fc.bufferNumSamples);
@@ -313,6 +318,34 @@ void AnalogSynth::applyToBuffer(const te::PluginRenderContext& fc)
         displayCutoff.store(liveCutoff, std::memory_order_relaxed);
         displayEnvelope.store(liveEnvelope, std::memory_order_relaxed);
         displayLfo.store(d.synth.mLFO.mLastTri, std::memory_order_relaxed);
+    }
+}
+
+float AnalogSynth::pumpGain(double beats, float depth)
+{
+    // Down fast with the beat, then back up on a curve, like a compressor keyed from a kick.
+    constexpr double attack = .03;
+    const double x = beats - std::floor(beats);
+    const double duck = x < attack ? x / attack : std::exp(-(x - attack) * 6.5);
+    return 1.0f - .92f * depth * (float) duck;
+}
+
+void AnalogSynth::applyPump(const te::PluginRenderContext& fc, float* const* out, int channels)
+{
+    const float depth = pump->getCurrentValue();
+    const double perSample = getTempo() / 60.0 / sampleRate;
+    const auto position = getBeatPosition(fc);
+    double beat = position.value_or(freeBeat);
+    freeBeat = beat + perSample * fc.bufferNumSamples;
+    if (depth <= 0.0f)
+        return;
+    static constexpr double lengths[] { 1.0, 0.5, 2.0 };
+    const double length = lengths[juce::jlimit(0, 2, choiceOf(*pumpRate))];
+    for (int i = 0; i < fc.bufferNumSamples; ++i, beat += perSample)
+    {
+        const float g = pumpGain(beat / length, depth);
+        for (int ch = 0; ch < channels; ++ch)
+            out[ch][i] *= g;
     }
 }
 

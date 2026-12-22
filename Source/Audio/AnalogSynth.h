@@ -58,7 +58,14 @@ public:
     te::AutomatableParameter *voiceMode, *glide, *chorus, *analog, *volume;
 
     te::AutomatableParameter *pocketMode, *fmRatio, *character;
+    // Pump: the volume dips on every beat and swells back, as if keyed from a kick. No routing.
+    te::AutomatableParameter *pump, *pumpRate;
+    static juce::StringArray pumpRateNames() { return { "1 beat", "1/2 beat", "2 beats" }; }
+    /** The gain `beats` (in pump cycles) into the song: 1 between dips. */
+    static float pumpGain(double beats, float depth);
 private:
+    void applyPump(const te::PluginRenderContext&, float* const* out, int channels);
+    double freeBeat = 0;   // the pump's clock while the transport is stopped
     PocketFM::Synth fm;
     int pocketEngine = 0;
     struct Dsp;

@@ -54,6 +54,23 @@ namespace Kush
         return removed;
     }
 
+    float Pattern::automated(const juce::String& control, double at) const
+    {
+        const auto lane = automation.find(control);
+        if (lane == automation.end() || lane->second.empty()) return -1.f;
+        const auto& v = lane->second;
+        const int n = (int) v.size();
+        const int here = juce::jlimit(0, n - 1, (int) std::floor(at));
+        // Hold the last written value until the next one, then glide into it across one step.
+        int back = here;
+        while (v[(size_t) back] < 0 && (back = (back + n - 1) % n) != here) {}
+        if (v[(size_t) back] < 0) return -1.f;
+        const float next = v[(size_t) ((here + 1) % n)];
+        if (next < 0) return v[(size_t) back];
+        const float t = (float) juce::jlimit(0.0, 1.0, at - here);
+        return v[(size_t) back] + (next - v[(size_t) back]) * t;
+    }
+
     void Pattern::setSteps(int newSteps)
     {
         newSteps = validSteps(newSteps);
@@ -61,6 +78,12 @@ namespace Kush
         const auto old = notes;
         const int oldSteps = steps;
         steps = newSteps;
+        for (auto& [name, lane] : automation)
+        {
+            const auto was = lane;
+            lane.assign((size_t) steps, -1.f);
+            for (int i = 0; i < steps && !was.empty(); ++i) lane[(size_t) i] = was[(size_t) (i % (int) was.size())];
+        }
         std::erase_if(notes, [&](const Note& n) { return n.step >= steps; });
         for (auto& n : notes)
             n.length = std::min(n.length, steps - n.step);
@@ -68,13 +91,66 @@ namespace Kush
             for (auto n : old)
             {
                 n.step += offset;
+                if (n.step >= steps) break;
+                n.length = std::min(n.length, steps - n.step);
                 notes.push_back(n);
             }
+    }
+
+    void Groove::switchModule(int track, Module next)
+    {
+        auto& settings = tracks[(size_t) track];
+        const auto old = settings.module();
+        if (old == next) return;
+        settings.savedSounds[(size_t) old] = settings.sound;
+        settings.sound = settings.savedSounds[(size_t) next];
+        if (settings.sound.isEmpty())
+        {
+            constexpr const char* defaults[] { "Acid Drip", "Warehouse Kit", "Break empty", "Looper" };
+            settings.sound = defaults[(size_t) next];
+        }
+        settings.drums = next == Module::Drums || next == Module::Slicer;
+        for (auto& scene : scenes)
+        {
+            auto& pattern = scene.patterns[(size_t) track];
+            auto& octave = scene.octaves[(size_t) track];
+            scene.parked[track + kTracks * (int) old] = { std::move(pattern), octave };
+            auto saved = scene.parked.extract(track + kTracks * (int) next);
+            pattern = saved.empty() ? Pattern{} : std::move(saved.mapped().first);
+            octave = saved.empty() ? 0 : saved.mapped().second;
+            // Parked loops stay in the song but do not contribute to scene length or playback.
+            if (old == Module::Looper && scene.loops.count(track))
+                scene.loops[track + kTracks] = std::move(scene.loops.extract(track).mapped());
+            if (next == Module::Looper && scene.loops.count(track + kTracks))
+                scene.loops[track] = std::move(scene.loops.extract(track + kTracks).mapped());
+        }
+    }
+
+    int Groove::adoptSceneAudio()
+    {
+        if (std::none_of(scenes.begin(), scenes.end(), [](const Scene& s) { return s.layers() > 0; }))
+            return -1;
+        int slot = kTracks - 1;
+        for (int t = kTracks; --t >= 0;)
+            if (tracks[(size_t) t].module() == Module::Looper) { slot = t; break; }
+        // Switching parks the slot's sound and notes, so choosing its old module brings them back.
+        switchModule(slot, Module::Looper);
+        for (auto& scene : scenes)
+        {
+            // A scene where the track already has its own loop keeps the audio row's on the old lane, which still plays.
+            if (!scene.layers() || scene.loop(slot).layers()) continue;
+            scene.loops[slot] = static_cast<const Loop&>(scene);
+            static_cast<Loop&>(scene) = {};
+        }
+        return slot;
     }
 
     int Scene::steps() const
     {
         int longest = (audioFile.isEmpty() ? 1 : loopBars > 0 ? loopBars : audioBars) * kStepsPerBar;
+        for (auto& [lane, layer] : loops)
+            if (lane < kTracks && layer.layers())
+                longest = std::max(longest, (layer.loopBars ? layer.loopBars : layer.audioBars) * kStepsPerBar);
         for (auto& p : patterns)
             longest = std::max(longest, p.steps);
         return longest;
@@ -82,6 +158,8 @@ namespace Kush
 
     bool Scene::isEmpty() const
     {
+        for (auto& [lane, layer] : loops)
+            if (lane < kTracks && layer.layers()) return false;
         return audioFile.isEmpty() && std::all_of(patterns.begin(), patterns.end(), [](const Pattern& p) { return p.notes.empty(); });
     }
 
@@ -104,7 +182,12 @@ namespace Kush
         tree.setProperty("concertA", concertA, nullptr);
         tree.setProperty("swing", swing, nullptr);
         for (auto& t : tracks)
-            tree.appendChild(juce::ValueTree("TRACKSOUND", { { "sound", t.sound }, { "drums", t.drums } }), nullptr);
+        {
+            juce::ValueTree sound("TRACKSOUND", { { "sound", t.sound }, { "drums", t.drums } });
+            for (int i = 0; i < 4; ++i)
+                sound.setProperty("module" + juce::String(i), t.savedSounds[(size_t) i], nullptr);
+            tree.appendChild(sound, nullptr);
+        }
         for (auto& s : scenes)
         {
             juce::ValueTree scene("KUSHSCENE", { { "audioFile", s.audioFile }, { "loopBars", s.loopBars }, { "audioBars", s.audioBars }, { "repeats", s.repeats }, { "section", (int) s.section } });
@@ -113,16 +196,37 @@ namespace Kush
                 scene.setProperty("keyRoot", s.key->root, nullptr);
                 scene.setProperty("keyScale", s.key->scale, nullptr);
             }
-            for (int t = 0; t < kTracks; ++t)
+            auto storeLoop = [&](int lane, const Loop& loop)
             {
-                auto& p = s.patterns[(size_t) t];
-                if (p == Pattern() && s.octaves[(size_t) t] == 0)
-                    continue;
+                juce::ValueTree data("LOOP", { { "lane", lane }, { "file", loop.audioFile }, { "bars", loop.audioBars }, { "repeat", loop.loopBars } });
+                for (int i = 0; i < 4; ++i)
+                {
+                    if (i) data.setProperty("take" + juce::String(i), loop.overdubs[(size_t) i - 1], nullptr);
+                    data.setProperty("mute" + juce::String(i), loop.muted[(size_t) i], nullptr);
+                }
+                scene.appendChild(data, nullptr);
+            };
+            if (s.layers()) storeLoop(-1, s);
+            for (auto& [lane, loop] : s.loops) storeLoop(lane, loop);
+            auto storePattern = [&](int t, const Pattern& p, int octave, int bank)
+            {
+                if (bank < 0 && p == Pattern() && !octave) return;
                 juce::StringArray notes;
                 for (auto& n : p.notes)
                     notes.add(juce::String(n.step) + ":" + juce::String(n.length) + ":" + juce::String(n.pitch) + ":" + juce::String(n.velocity));
-                scene.appendChild(juce::ValueTree("PATTERN", { { "track", t }, { "octaves", s.octaves[(size_t) t] }, { "steps", p.steps }, { "fixedLength", p.fixedLength }, { "preset", p.preset }, { "feel", p.feel }, { "notes", notes.joinIntoString(" ") } }), nullptr);
-            }
+                juce::ValueTree data("PATTERN", { { "track", t }, { "octaves", octave }, { "bank", bank }, { "steps", p.steps }, { "fixedLength", p.fixedLength }, { "preset", p.preset }, { "feel", p.feel }, { "notes", notes.joinIntoString(" ") } });
+                for (auto& [name, lane] : p.automation)
+                {
+                    juce::StringArray values;
+                    for (float v : lane) values.add(v < 0 ? juce::String("-") : juce::String(v, 3));
+                    data.appendChild(juce::ValueTree("AUTOMATION", { { "control", name }, { "values", values.joinIntoString(" ") } }), nullptr);
+                }
+                scene.appendChild(data, nullptr);
+            };
+            for (int t = 0; t < kTracks; ++t)
+                storePattern(t, s.patterns[(size_t) t], s.octaves[(size_t) t], -1);
+            for (auto& [slot, value] : s.parked)
+                storePattern(slot % kTracks, value.first, value.second, slot);
             tree.appendChild(scene, nullptr);
         }
         return tree;
@@ -142,7 +246,12 @@ namespace Kush
         for (const auto child : tree)
         {
             if (child.hasType("TRACKSOUND") && track < g.tracks.size())
-                g.tracks[track++] = { child["sound"].toString(), (bool) child["drums"] };
+            {
+                auto& settings = g.tracks[track++];
+                settings = { child["sound"].toString(), (bool) child["drums"] };
+                for (int i = 0; i < 4; ++i)
+                    settings.savedSounds[(size_t) i] = child["module" + juce::String(i)].toString();
+            }
             else if (child.hasType("KUSHSCENE") && scene < g.scenes.size())
             {
                 auto& s = g.scenes[scene++];
@@ -156,12 +265,31 @@ namespace Kush
                                           juce::jlimit(0, (int) Scales::all.size() - 1, (int) child["keyScale"]) };
                 for (const auto saved : child)
                 {
+                    if (saved.hasType("LOOP"))
+                    {
+                        const int lane = saved["lane"];
+                        if (lane < -1 || lane >= 2 * kTracks) continue;
+                        auto& loop = s.loop(lane);
+                        loop.audioFile = saved["file"].toString();
+                        loop.audioBars = juce::jlimit(1, 64, (int) saved["bars"]);
+                        loop.loopBars = juce::jlimit(0, 64, (int) saved["repeat"]);
+                        for (int i = 0; i < 4; ++i)
+                        {
+                            if (i) loop.overdubs[(size_t) i - 1] = saved["take" + juce::String(i)].toString();
+                            loop.muted[(size_t) i] = (bool) saved["mute" + juce::String(i)];
+                        }
+                        continue;
+                    }
+                    if (!saved.hasType("PATTERN")) continue;
                     const int t = saved["track"];
                     if (!juce::isPositiveAndBelow(t, kTracks))
                         continue;
-                    auto& p = s.patterns[(size_t) t];
-                    if (!g.tracks[(size_t) t].drums)
-                        s.octaves[(size_t) t] = juce::jlimit(-2, 2, (int) saved["octaves"]);
+                    const int bank = saved.getProperty("bank", -1);
+                    if (bank >= 4 * kTracks) continue;
+                    auto& p = bank < 0 ? s.patterns[(size_t) t] : s.parked[bank].first;
+                    auto& octave = bank < 0 ? s.octaves[(size_t) t] : s.parked[bank].second;
+                    if (bank >= 0 || !g.tracks[(size_t) t].drums)
+                        octave = juce::jlimit(-2, 2, (int) saved["octaves"]);
                     p.steps = validSteps(saved["steps"]);
                     for (auto& text : juce::StringArray::fromTokens(saved["notes"].toString(), " ", ""))
                         if (const auto v = juce::StringArray::fromTokens(text, ":", ""); v.size() == 4)
@@ -169,6 +297,15 @@ namespace Kush
                     p.fixedLength = saved.getProperty("fixedLength", false);
                     p.preset = saved.getProperty("preset", -1);
                     p.feel = juce::jlimit(0, 66, (int) saved["feel"]);
+                    for (const auto& lane : saved)
+                        if (lane.hasType("AUTOMATION") && lane["control"].toString().isNotEmpty())
+                        {
+                            auto& values = p.automation[lane["control"].toString()];
+                            values.assign((size_t) p.steps, -1.f);
+                            const auto words = juce::StringArray::fromTokens(lane["values"].toString(), " ", "");
+                            for (int i = 0; i < juce::jmin(p.steps, words.size()); ++i)
+                                if (words[i] != "-") values[(size_t) i] = juce::jlimit(0.f, 1.f, words[i].getFloatValue());
+                        }
                 }
             }
         }

@@ -1,6 +1,5 @@
 #include "Couch.h"
 #include "GrooveLibrary.h"
-#include "../Audio/DrumSampler.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 
 namespace Kush
@@ -26,6 +25,7 @@ namespace Kush
             pitches[(size_t) t] = noteInKey(session.getGroove().sceneKey(session.getScene()), roleOf(t) == Role::Bass ? 33 : 57, 0);
         jamHeld.fill(-1);
         midiHeld.fill(-1);
+        advanced = session.getSetting("KushWizard", "0") == "1";   // "1" has always meant the advanced mode
         themeIndex = wrap(session.getSetting("KushTheme", "0").getIntValue(), (int) std::size(themes));
         visualModeIndex = wrap(session.getSetting("KushVisuals", "1").getIntValue(), (int) std::size(visualModes));
         rumbleOn = session.getSetting("KushRumble", "1") == "1";
@@ -40,6 +40,14 @@ namespace Kush
     {
         session.edit([&](Groove& g) { change(g.scenes[(size_t) session.getScene()].patterns[(size_t) currentTrack]); }, stroke && strokeEdited);
         strokeEdited = stroke;
+    }
+
+    void Couch::toggleMode()
+    {
+        advanced = !advanced;
+        session.setSetting("KushWizard", advanced ? "1" : "0");
+        if (onFlourish)
+            onFlourish(advanced ? "mode:goblin" : "mode:wizard");
     }
 
     void Couch::say(const juce::String& text)
@@ -69,7 +77,7 @@ namespace Kush
             return;
         }
         if (b != Button::A) tappedHeader = -1;
-        const bool jamming = currentPage == Page::Jam && !menuOpen;
+        const bool jamming = currentPage == Page::Jam && !menuOpen && !isLooper();
         if (b == Button::Start)
             return session.togglePlay();
         if (browsing && !isDirection(b))
@@ -93,9 +101,11 @@ namespace Kush
         {
             letGo();
             if (slicing) previewBreak(false);
-            sceneMenu = false;
+            noteMenu = trackMenu = sceneMenu = false;
+            pickLevel = 0;
             if (!menuOpen) jamMenuScene = session.position().scene;
             menuOpen = !menuOpen;
+            menuTab = MenuTab::Music;
             typing = slicing = choosingSong = false;
             menuCursor = 0;
             return;
@@ -111,6 +121,12 @@ namespace Kush
         }
         if (menuOpen)
         {
+            if (showingTabs() && (b == Button::LT || b == Button::RT))
+            {
+                menuTab = static_cast<MenuTab>(wrap((int) menuTab + (b == Button::LT ? -1 : 1), (int) std::size(tabNames)));
+                menuCursor = 0;
+                return;
+            }
             if (slicing && b == Button::X) return previewBreak(true);
             if (slicing && b == Button::B) previewBreak(false);
             if (typing && b != Button::B)
@@ -126,12 +142,17 @@ namespace Kush
                 return;
             }
             const auto items = menuItems();
-            if (b == Button::B)
+            if (b == Button::B && pickLevel > 0)
+                closePickerLevel();
+            else if (b == Button::B)
             {
                 if (typing || slicing || choosingSong)
                     typing = slicing = choosingSong = false;
                 else
-                    sceneMenu = menuOpen = false;
+                {
+                    noteMenu = trackMenu = sceneMenu = menuOpen = false;
+                    pickLevel = 0;
+                }
                 menuCursor = 0;
             }
             else if (b == Button::A && juce::isPositiveAndBelow(menuCursor, (int) items.size()))
@@ -143,16 +164,42 @@ namespace Kush
             }
             return;
         }
-        if (currentPage == Page::Sound && macroRow == 0 && down[(size_t) Button::A]
-            && (b == Button::LB || b == Button::RB))
+        if (currentPage == Page::Scenes && trackHeader)
         {
-            if (const auto* sound = findSound(session.getGroove().tracks[(size_t) currentTrack].sound))
+            if (b == Button::A)
             {
-                stopPreview();
-                session.setSound(currentTrack, neighbourOf(*sound, b == Button::LB ? -16 : 16));
-                pressSound(Button::A);
+                letGo();
+                trackMenu = menuOpen = true;
+                menuCursor = 0;
+                return;
             }
-            return;
+            if (b == Button::B) { trackHeader = false; return; }
+            if (b == Button::Y) return;
+        }
+        if (isLooper() && currentPage == Page::Scenes && !header && !trackHeader && !looperOpen && b == Button::Y)
+            return openLooper(sceneColumn);
+        if (loopPage())
+        {
+            const auto items = looperItems();
+            if (b == Button::A && juce::isPositiveAndBelow(loopCursor, (int) items.size()))
+            {
+                auto& item = items[(size_t) loopCursor];
+                if (item.choose) item.choose();
+                else if (item.change) item.change(1);
+                return;
+            }
+            if (b == Button::Y)
+            {
+                for (auto& item : items)
+                    if (item.name == "Record audio") item.choose();
+                return;
+            }
+            if (b == Button::B)
+            {
+                looperOpen = false;
+                return;
+            }
+            if (b == Button::A || b == Button::R3 || b == Button::X) return;
         }
         switch (b)
         {
@@ -234,6 +281,7 @@ namespace Kush
     {
         letGo();
         voices = false;
+        trackHeader = looperOpen = false;
         currentPage = (Page) wrap((int) currentPage + by, kPages);
         if (currentPage == Page::Steps)
             step = juce::jmin(step, pattern().steps - 1);
@@ -242,6 +290,8 @@ namespace Kush
     void Couch::changeTrack(int by)
     {
         letGo();
+        trackHeader = looperOpen = false;
+        loopCursor = 0;
         currentTrack = wrap(currentTrack + by, kTracks);
         if (!isDrums()) voices = false;
         header = false;
@@ -270,9 +320,35 @@ namespace Kush
                 items[(size_t) menuCursor].change(dx);
             return;
         }
+        if (loopPage())
+        {
+            const auto items = looperItems();
+            if (items.empty()) return;
+            if (dy != 0)
+                loopCursor = wrap(loopCursor - dy, (int) items.size());
+            else if (juce::isPositiveAndBelow(loopCursor, (int) items.size()) && items[(size_t) loopCursor].change)
+                items[(size_t) loopCursor].change(dx);
+            return;
+        }
         switch (currentPage)
         {
             case Page::Scenes:
+                if (trackHeader)
+                {
+                    if (dx > 0)
+                    {
+                        trackHeader = false;
+                        sceneColumn = 0;
+                    }
+                    else currentTrack = std::clamp(currentTrack - dy, 0, kTracks - 1);
+                    break;
+                }
+                if (!header && dx < 0 && sceneColumn == 0)
+                {
+                    trackHeader = true;
+                    repeating = -1;
+                    break;
+                }
                 sceneColumn = juce::jlimit(0, kScenes - 1, sceneColumn + dx);
                 if (dy > 0 && (header || currentTrack == 0)) repeating = -1;
                 if (dy > 0 && header) changeSection(1);
@@ -294,22 +370,20 @@ namespace Kush
                     pressSound(Button::A);
                     break;
                 }
-                const auto macros = session.getMacros(currentTrack, drumRow);
+                const auto macros = session.getMacros(currentTrack, drumRow, advanced);
                 macroRow = juce::jlimit(0, (int) macros.size(), macroRow - dy);
                 if (dx == 0)
                     break;
                 if (macroRow > 0)
                 {
                     auto& macro = macros[(size_t) macroRow - 1];
-                    const float increment = macro.name == "Wub speed" ? .125f : .04f;
-                    macro.set(macro.get() + (float) dx * increment);
+                    macro.set(macro.get() + (float) dx * macro.step);
                 }
-                else if (const auto* sound = findSound(session.getGroove().tracks[(size_t) currentTrack].sound))
+                else if (isDrums())
                 {
-                    const bool listen = down[(size_t) Button::A];
-                    stopPreview();
-                    session.setSound(currentTrack, neighbourOf(*sound, dx));
-                    if (listen) pressSound(Button::A);
+                    // The sound itself is chosen in the track header. Here, left and right pick the pad to shape.
+                    drumRow = wrap(drumRow + dx, kDrumRows);
+                    pressSound(Button::A);
                 }
                 break;
             }
@@ -534,6 +608,14 @@ namespace Kush
         {
             if (const auto* n = pattern().covering(step, cursorPitch()))
             {
+                if (advanced)
+                {
+                    step = n->step;
+                    letGo();
+                    noteMenu = menuOpen = true;
+                    menuCursor = 0;
+                    return;
+                }
                 auto note = *n;
                 note.velocity = note.velocity > (kNormal + kAccent) / 2 ? kGhost : note.velocity > (kGhost + kNormal) / 2 ? kAccent : kNormal;
                 editPattern([&](Pattern& p) { p.add(note); });
@@ -627,6 +709,8 @@ namespace Kush
         step = wrap(step + dx, pattern().steps);
         if (isDrums())
             drumRow = juce::jlimit(0, kDrumRows - 1, drumRow + dy);
+        else if (advanced && dy != 0)
+            pitches[(size_t) currentTrack] = std::clamp(cursorPitch() + dy, 0, 127);
         else if (dy != 0)
             if (const int to = session.getGroove().sceneKey(session.getScene()).step(cursorPitch(), dy); to >= kLowestPitch && to <= kHighestPitch)
                 pitches[(size_t) currentTrack] = to;
@@ -656,14 +740,8 @@ namespace Kush
     //==============================================================================
     void Couch::pressSound(Button b)
     {
-        const auto* sound = findSound(session.getGroove().tracks[(size_t) currentTrack].sound);
-        if ((b == Button::X || b == Button::Y) && sound != nullptr)
-        {
-            stopPreview();
-            macroRow = 0;
-            session.setSound(currentTrack, nextCategory(*sound, b == Button::Y ? 1 : -1));
-        }
-        else if (b == Button::A)
+        // The Sound page only shapes the sound: choosing it, or the track's module, happens in the track header.
+        if (b == Button::A)
         {
             stopPreview();
             previewTrack = currentTrack;
@@ -671,27 +749,9 @@ namespace Kush
             previewLeft = 4.0;   // or until A is let go
             session.noteOn(previewTrack, previewPitch, 100);
         }
-        else if (b == Button::B && macroRow == 0 && sound != nullptr)
-        {
-            std::vector<const Sound*> choices;
-            for (auto& candidate : sounds())
-                if (&candidate != sound && candidate.drums == sound->drums && candidate.category == sound->category)
-                    choices.push_back(&candidate);
-            if (!choices.empty())
-            {
-                stopPreview();
-                session.setSound(currentTrack, *choices[(size_t) random.nextInt((int) choices.size())]);
-                if (onFlourish) onFlourish("surprise");
-                if (!session.isPlaying())
-                {
-                    pressSound(Button::A);
-                    previewLeft = .85;
-                }
-            }
-        }
         else if (b == Button::B && macroRow > 0)
         {
-            const auto macros = session.getMacros(currentTrack, drumRow);
+            const auto macros = session.getMacros(currentTrack, drumRow, advanced);
             if (macroRow <= (int) macros.size())
                 macros[(size_t) macroRow - 1].set(0.0f);
         }
@@ -737,7 +797,7 @@ namespace Kush
                 if (take.pitch == pitch && take.track == track) take.released = true;
             track = -1;
         }
-        if (velocity <= 0 || menuOpen) return;
+        if (velocity <= 0 || menuOpen || isLooper()) return;
         if (isDrums() && !juce::isPositiveAndBelow(pitch - kFirstDrumNote, kDrumRows)) return;
         track = currentTrack;
         midiOutput[(size_t) pitch] = playbackPitch(pitch);
@@ -806,38 +866,348 @@ namespace Kush
     //==============================================================================
     void Couch::previewBreak(bool play)
     {
-        if (auto* drums = dynamic_cast<DrumSampler*>(session.getEngine().getInstrument(currentTrack)))
+        auto& devices = session.getEngine().getDeviceManager();
+        if (previewSource)
         {
-            if (!play || !cuts.audio.getNumSamples()) return drums->listenToBreak(nullptr);
-            juce::AudioBuffer<float> buffer;
-            buffer.makeCopyOf(cuts.audio);
-            drums->listenToBreak(Sample::fromBuffer(std::move(buffer), cuts.rate, "Break preview"));
+            devices.removeAudioCallback(&previewPlayer);
+            previewPlayer.setSource(nullptr);
+            previewSource.reset();
         }
+        auto* device = devices.getCurrentAudioDevice();
+        if (!play || !cuts.audio.getNumSamples() || !device || device->getCurrentSampleRate() <= 0) return;
+        juce::AudioBuffer<float> buffer;
+        buffer.makeCopyOf(cuts.audio);
+        cuts.colour(buffer);
+        auto* source = new juce::MemoryAudioSource(buffer, true);
+        previewSource = std::make_unique<juce::ResamplingAudioSource>(source, true, 2);
+        const double speed = std::clamp(cuts.speed(session.getBpm()), .25, 4.);
+        previewSource->setResamplingRatio(cuts.rate * speed / device->getCurrentSampleRate());
+        previewPlayer.setSource(previewSource.get());
+        devices.addAudioCallback(&previewPlayer);
     }
 
     void Couch::chop()
     {
         if (cuts.audio.getNumSamples() == 0) return say("Choose a readable audio file");
         previewBreak(false);
+        const int slot = targetScene();
         const auto name = cuts.saveSlices(Session::exportsFolder());
         if (name.isEmpty()) return say("Could not write Music/Kush/Slices");
         session.edit([&](Groove& g)
         {
-            g.tracks[(size_t) currentTrack] = { name, true };
-            auto& p = g.scenes[(size_t) session.getScene()].patterns[(size_t) currentTrack];
+            g.switchModule(currentTrack, Module::Slicer);
+            g.tracks[(size_t) currentTrack].sound = name;
+            auto& p = g.scenes[(size_t) slot].patterns[(size_t) currentTrack];
             p = {};
+            p.steps = cuts.bars * kStepsPerBar;
             for (int i = 0; i < kDrumRows; ++i)
-                p.add({ i, 1, kFirstDrumNote + i, 120 });
+                p.add({ i * cuts.bars, cuts.bars, kFirstDrumNote + i, 120 });
         });
         step = drumRow = macroRow = octave = 0;
-        slicing = menuOpen = false;
+        if (slot != session.getScene()) session.launch(slot);
+        trackHeader = trackMenu = slicing = menuOpen = false;
         currentPage = Page::Steps;
         say("16 slices ready   /   Y remixes   /   L3 undoes");
+    }
+
+    std::vector<Couch::MenuItem> Couch::looperItems()
+    {
+        // Recording, layers and playback for the selected track's looper.
+        std::vector<MenuItem> items;
+        const auto& groove = session.getGroove();
+        const int slot = targetScene(), lane = loopLane();
+        const auto& audio = groove.scenes[(size_t) slot].loop(lane);
+        const auto record = [this, slot, lane](bool overdub)
+        {
+            if (exportIn > 0 || !takes.empty()) return say("Wait for the current take or export");
+            juce::String error;
+            if (!session.startLoopRecording(slot, recordBars, error, lane, overdub)) return say(error);
+            recording = menuOpen = false;
+            messageLeft = 0;
+            if (!looperOpen)
+            {
+                sceneColumn = slot;
+                turnPage(-(int) currentPage);
+            }
+        };
+        const int layers = audio.layers();
+        const auto target = session.mixer(lane).name;
+        if (layers && layers < 4)
+            items.push_back({ "Overdub", target + "  /  " + juce::String(layers + 1) + " of 4", {}, [record] { record(true); } });
+        items.push_back({ "Record length", juce::String(recordBars) + (recordBars == 1 ? " bar" : " bars"),
+            [this](int by) { recordBars = juce::jlimit(1, kMaxSteps / kStepsPerBar, recordBars + by); }, {} });
+        items.push_back({ "Record audio", target + (layers ? " / replace all" : ""), {}, [record] { record(false); } });
+        if (loadAudio) items.push_back({ "Load audio", layers ? "Replace all layers" : target, {}, loadAudio });
+        if (layers)
+        {
+            for (int i = 0; i < layers; ++i)
+                items.push_back({ "Layer " + juce::String(i + 1), audio.muted[(size_t) i] ? "Muted" : "Playing",
+                    [this, slot, lane, i](int) { session.edit([&](Groove& g)
+                    {
+                        auto& mute = g.scenes[(size_t) slot].loop(lane).muted[(size_t) i];
+                        mute = !mute;
+                    }); }, {} });
+            items.push_back({ "Audio playback", audio.loopBars ? juce::String(audio.loopBars) + " bars" : "Single play",
+                [this, slot, lane](int by) { session.edit([&](Groove& g)
+                {
+                    auto& n = g.scenes[(size_t) slot].loop(lane).loopBars;
+                    n = juce::jlimit(0, kMaxSteps / kStepsPerBar, n + by);
+                }); }, {} });
+            items.push_back({ layers > 1 ? "Undo last layer" : "Remove audio", target, {}, [this, slot, lane, layers]
+            {
+                session.edit([&](Groove& g)
+                {
+                    auto& loop = g.scenes[(size_t) slot].loop(lane);
+                    if (layers == 1) loop = {};
+                    else
+                    {
+                        loop.overdubs[(size_t) layers - 2].clear();
+                        loop.muted[(size_t) layers - 1] = false;
+                    }
+                });
+                menuCursor = loopCursor = 0;
+            } });
+        }
+        return items;
+    }
+
+    void Couch::openLooper(int scene)
+    {
+        letGo();
+        menuOpen = trackMenu = sceneMenu = noteMenu = trackHeader = false;
+        pickLevel = 0;
+        looperOpen = true;
+        looperScene = scene;
+        const auto items = looperItems();
+        loopCursor = 0;
+        for (int i = 0; i < (int) items.size(); ++i)
+            if (items[(size_t) i].name == "Record audio") loopCursor = i;
+    }
+
+    juce::String Couch::kindOfTrack() const
+    {
+        switch (session.getGroove().tracks[(size_t) currentTrack].module())
+        {
+            case Module::Looper: return "Looper";
+            case Module::Slicer: return "Slicer";
+            case Module::Drums: return "Drums";
+            case Module::Instrument: break;
+        }
+        const auto* sound = findSound(session.getGroove().tracks[(size_t) currentTrack].sound);
+        return sound != nullptr && engineOf(*sound) == "Sampler" ? "Sampler" : "Synth";
+    }
+
+    juce::StringArray Couch::enginesOfKind(const juce::String& kind)
+    {
+        if (kind == "Sampler") return { "Sampler" };
+        return enginesFor(kind == "Drums");
+    }
+
+    void Couch::openPicker(int level)
+    {
+        // Levels with one choice are passed through: Sampler has one engine, each drum engine one type.
+        if (level == 2 && enginesOfKind(pickKind).size() == 1) { pickEngine = enginesOfKind(pickKind)[0]; level = 3; }
+        if (level == 3 && typesFor(pickKind == "Drums", pickEngine).size() == 1) { pickType = typesFor(pickKind == "Drums", pickEngine)[0]; level = 4; }
+        pickLevel = level;
+        menuCursor = 0;
+        const auto items = pickerItems();
+        for (int i = 0; i < (int) items.size(); ++i)
+            if (items[(size_t) i].value == "Playing") menuCursor = i;
+    }
+
+    void Couch::closePickerLevel()
+    {
+        int level = pickLevel - 1;
+        if (level == 3 && typesFor(pickKind == "Drums", pickEngine).size() == 1) level = 2;
+        if (level == 2 && enginesOfKind(pickKind).size() == 1) level = 1;
+        if (level < pickBase)
+        {
+            // Back to the track menu, on the row the browser was opened from.
+            pickLevel = 0;
+            menuCursor = pickReturnRow;
+            return;
+        }
+        pickLevel = level;
+        menuCursor = 0;
+        const auto items = pickerItems();
+        const auto& name = level == 1 ? pickKind : level == 2 ? pickEngine : pickType;
+        for (int i = 0; i < (int) items.size(); ++i)
+            if (items[(size_t) i].name == name) menuCursor = i;
+    }
+
+    void Couch::audition(const Sound& sound)
+    {
+        session.setSound(currentTrack, sound);
+        if (session.isPlaying()) return;
+        stopPreview();
+        previewTrack = currentTrack;
+        previewPitch = playbackPitch(cursorPitch());
+        previewLeft = .85;
+        session.noteOn(previewTrack, previewPitch, 100);
+    }
+
+    void Couch::stepSound(int level, int by)
+    {
+        const auto* current = findSound(session.getGroove().tracks[(size_t) currentTrack].sound);
+        if (current == nullptr || by == 0) return;
+        const bool drums = current->drums;
+        auto engine = engineOf(*current);
+        auto type = current->category;
+        const auto next = [by](int at, int size) { return at < 0 ? (by > 0 ? 0 : size - 1) : wrap(at + by, size); };
+        if (level == 2)
+        {
+            const auto engines = enginesFor(drums);
+            engine = engines[next(engines.indexOf(engine), engines.size())];
+            // Keep the type when the new engine has it: Leads to Leads.
+            const auto types = typesFor(drums, engine);
+            if (!types.contains(type)) type = types[0];
+        }
+        else if (level == 3)
+        {
+            const auto types = typesFor(drums, engine);
+            if (types.isEmpty()) return;
+            type = types[next(types.indexOf(type), types.size())];
+        }
+        const auto list = soundsFor(drums, engine, type);
+        if (list.empty()) return;
+        const Sound* target = list.front();
+        if (level == 4)
+        {
+            const auto at = std::find(list.begin(), list.end(), current);
+            target = list[(size_t) next(at == list.end() ? -1 : (int) (at - list.begin()), (int) list.size())];
+        }
+        audition(*target);
+    }
+
+    std::vector<Couch::MenuItem> Couch::pickerItems()
+    {
+        // What plays in this slot: kind, then engine, then type, then the sound.
+        std::vector<MenuItem> items;
+        const auto* current = findSound(session.getGroove().tracks[(size_t) currentTrack].sound);
+        const auto engine = current != nullptr ? engineOf(*current) : juce::String();
+        const auto kind = kindOfTrack();
+        const bool drums = pickKind == "Drums";
+        const juce::String playing = "Playing";
+        if (pickLevel == 1)
+        {
+            const auto count = [](int n, const char* one, const char* many) { return juce::String(n) + " " + (n == 1 ? one : many); };
+            for (auto* k : { "Synth", "Drums", "Sampler", "Slicer", "Looper" })
+            {
+                const juce::String name = k;
+                const auto about = name == "Slicer" ? juce::String("Chop a beat") : name == "Looper" ? juce::String("Record audio")
+                                 : name == "Sampler" ? count((int) soundsFor(false, "Sampler", "Sampled").size(), "sound", "sounds")
+                                 : count(enginesOfKind(name).size(), "engine", "engines");
+                items.push_back({ name, name == kind ? playing : about, {}, [this, name]
+                {
+                    if (name == "Slicer")
+                    {
+                        pickLevel = 0;
+                        session.edit([&](Groove& g) { g.switchModule(currentTrack, Module::Slicer); });
+                        cuts.browse(Session::exportsFolder(), session.getBpm());
+                        slicing = true;
+                        menuCursor = 0;
+                    }
+                    else if (name == "Looper")
+                    {
+                        session.edit([&](Groove& g) { g.switchModule(currentTrack, Module::Looper); });
+                        openLooper(targetScene());
+                    }
+                    else
+                    {
+                        pickKind = name;
+                        openPicker(2);
+                    }
+                } });
+            }
+        }
+        else if (pickLevel == 2)
+            for (auto& e : enginesOfKind(pickKind))
+            {
+                const int types = typesFor(drums, e).size();
+                items.push_back({ e, e == engine ? playing : juce::String(types) + (types == 1 ? " type" : " types"), {}, [this, e]
+                {
+                    pickEngine = e;
+                    openPicker(3);
+                } });
+            }
+        else if (pickLevel == 3)
+            for (auto& type : typesFor(drums, pickEngine))
+            {
+                const int count = (int) soundsFor(drums, pickEngine, type).size();
+                const bool here = current != nullptr && engine == pickEngine && current->category == type;
+                items.push_back({ type, here ? playing : juce::String(count) + (count == 1 ? " sound" : " sounds"), {}, [this, type]
+                {
+                    pickType = type;
+                    openPicker(4);
+                } });
+            }
+        else
+            for (auto* sound : soundsFor(drums, pickEngine, pickType))
+                items.push_back({ sound->name, sound == current ? playing : juce::String(), {}, [this, sound] { audition(*sound); } });
+        return items;
     }
 
     std::vector<Couch::MenuItem> Couch::menuItems()
     {
         std::vector<MenuItem> items;
+        if (noteMenu)
+        {
+            const auto* selected = pattern().at(step, cursorPitch());
+            if (!selected) return items;
+            const Note note = *selected;
+            items.push_back({ "Set as beat one", "Rotate pattern", {}, [this, note]
+            {
+                if (note.step != 0)
+                    editPattern([&](Pattern& p)
+                    {
+                        for (auto n : std::exchange(p.notes, {}))
+                        {
+                            n.step = wrap(n.step - note.step, p.steps);
+                            const int tail = n.step + n.length - p.steps;
+                            p.add(n);
+                            if (tail > 0) p.add({ 0, tail, n.pitch, n.velocity });
+                        }
+                    });
+                step = 0;
+                noteMenu = menuOpen = false;
+            } });
+            const auto apply = [this, note](Note next, bool copy = false)
+            {
+                const auto& p = pattern();
+                if (next.step < 0 || next.step + next.length > p.steps) return say("Outside the pattern");
+                for (const auto& other : p.notes)
+                    if ((copy || other != note) && other.pitch == next.pitch
+                        && other.step < next.step + next.length && next.step < other.step + other.length)
+                        return say("That space is occupied");
+                editPattern([&](Pattern& target)
+                {
+                    if (!copy) target.remove(note.step, note.pitch);
+                    target.add(next);
+                });
+                step = next.step;
+                if (isDrums()) drumRow = next.pitch - kFirstDrumNote;
+                else pitches[(size_t) currentTrack] = next.pitch;
+                preview(next.pitch, next.velocity);
+            };
+            items.push_back({ isDrums() ? "Pad" : "Pitch", isDrums() ? juce::String(note.pitch - kFirstDrumNote + 1)
+                : juce::MidiMessage::getMidiNoteName(playbackPitch(note.pitch), true, true, 4),
+                [this, note, apply](int by)
+                {
+                    auto next = note;
+                    next.pitch = isDrums() ? std::clamp(note.pitch + by, kFirstDrumNote, kFirstDrumNote + kDrumRows - 1)
+                                           : std::clamp(note.pitch + by, 0, 127);
+                    apply(next);
+                }, {} });
+            items.push_back({ "Velocity", juce::String(note.velocity), [note, apply](int by)
+                { auto next = note; next.velocity = std::clamp(note.velocity + by, 1, 127); apply(next); }, {} });
+            items.push_back({ "Length", juce::String(note.length) + " steps", [note, apply](int by)
+                { auto next = note; next.length = std::max(1, note.length + by); apply(next); }, {} });
+            items.push_back({ "Move", "Step " + juce::String(note.step + 1), [note, apply](int by)
+                { auto next = note; next.step += by; apply(next); }, {} });
+            items.push_back({ "Duplicate", "After note", {}, [note, apply]
+                { auto next = note; next.step += note.length; apply(next, true); } });
+            return items;
+        }
         if (sceneMenu)
         {
             const auto& song = session.getGroove();
@@ -891,22 +1261,43 @@ namespace Kush
                 previewBreak(false);
                 cuts.read(session.getBpm());
             }, {} });
-            if (cuts.selected)
-            {
-                items.push_back({ "Start", juce::String(cuts.start, 3) + " s", [this](int d)
-                {
-                    cuts.start += (double) d * (down[(size_t) Button::RB] ? 10. : down[(size_t) Button::LB] ? .005 : .1);
-                    previewBreak(false);
-                cuts.read(session.getBpm());
-                }, {} });
-                items.push_back({ "Length", juce::String(cuts.length, 3) + " s", [this](int d)
-                {
-                    cuts.length += (double) d * (down[(size_t) Button::LB] ? .005 : .05);
-                    previewBreak(false);
-                cuts.read(session.getBpm());
-                }, {} });
-            }
             items.push_back({ "Cut into 16 pads", session.mixer(currentTrack).name, {}, [this] { chop(); } });
+            if (cuts.selected && cuts.duration >= .16)
+            {
+                if (cuts.duration > 32.)
+                    items.push_back({ "Move window", juce::String(cuts.start, 1) + " s", [this](int d)
+                    {
+                        previewBreak(false);
+                        cuts.start += d * (down[(size_t) Button::RB] ? 10. : 1.);
+                        cuts.read(session.getBpm(), false);
+                    }, {} });
+                for (bool start : { true, false })
+                    items.push_back({ start ? "Start" : "Finish", juce::String(cuts.start + (start ? 0 : cuts.length), 3) + " s",
+                        [this, start](int d)
+                        {
+                            previewBreak(false);
+                            const double delta = d * (down[(size_t) Button::LB] ? .005 : down[(size_t) Button::RB] ? 1. : .05);
+                            const double end = cuts.start + cuts.length;
+                            if (start)
+                            {
+                                cuts.start = std::clamp(cuts.start + delta, std::max(0., end - 32.), std::max(0., end - .16));
+                                cuts.length = end - cuts.start;
+                            }
+                            else cuts.length = std::clamp(cuts.length + delta, .16, std::max(.16, std::min(32., cuts.duration - cuts.start)));
+                            cuts.read(session.getBpm(), false);
+                        }, {} });
+            }
+            items.push_back({ "Bars", juce::String(cuts.bars) + "  /  " + juce::String(4 * cuts.bars) + " beats",
+                [this](int d) { cuts.bars = std::clamp(cuts.bars + d, 1, 16); }, {} });
+            items.push_back({ "Pitch", juce::String(cuts.pitch) + " semitones",
+                [this](int d) { cuts.pitch = std::clamp(cuts.pitch + d, -12, 12); }, {} });
+            if (advanced)
+            {
+                items.push_back({ "Cut points", cuts.transients ? "Transients" : "Even grid",
+                    [this](int) { cuts.transients = !cuts.transients; cuts.analyse(); }, {} });
+                items.push_back({ "Voices", cuts.mono ? "Mono" : "Poly", [this](int) { cuts.mono = !cuts.mono; }, {} });
+                items.push_back({ "Resolution", cuts.gritty ? "12-bit" : "Clean", [this](int) { cuts.gritty = !cuts.gritty; }, {} });
+            }
             return items;
         }
         if (choosingSong)
@@ -917,133 +1308,171 @@ namespace Kush
         }
         auto& groove = session.getGroove();
         const auto onOff = [](bool on) { return juce::String(on ? "On" : "Off"); };
-        if (currentPage == Page::Sound)
-            items.push_back({ "Sound", groove.tracks[(size_t) currentTrack].sound, [this](int by)
-            {
-                if (const auto* sound = findSound(session.getGroove().tracks[(size_t) currentTrack].sound))
-                    session.setSound(currentTrack, neighbourOf(*sound, by));
-                macroRow = 0;
-            }, {} });
-        const int bars = groove.scenes[(size_t) targetScene()].patterns[(size_t) currentTrack].steps / kStepsPerBar;
-        MenuItem length { currentPage == Page::Jam ? "Jam loop / " + session.mixer(currentTrack).name
-                                                   : session.mixer(currentTrack).name + " pattern",
-                          juce::String(bars) + (bars == 1 ? " bar" : " bars"),
-                          [this](int by) { resizePattern(by); }, {} };
-        if (currentPage == Page::Jam || currentPage == Page::Steps)
-            items.push_back(length);
-        if (bars > 1 && currentPage == Page::Steps)
-            items.push_back({ "Edit bar", juce::String(step / kStepsPerBar + 1) + " / " + juce::String(bars), [this, bars](int by)
-            {
-                step = wrap(step + by * kStepsPerBar, bars * kStepsPerBar);
-            }, {} });
-        items.push_back({ "Tempo", juce::String(juce::roundToInt(session.getBpm())) + " BPM", [this](int by) { session.setBpm(std::round(session.getBpm()) + by); }, {} });
-        if (currentPage == Page::Mix)
+        const auto addMixer = [&]
         {
             items.push_back({ "Level", juce::String(session.mixer(currentTrack).volumeDb.load(), 1) + " dB",
                 [this](int by) { session.setVolume(currentTrack, session.mixer(currentTrack).volumeDb.load() + by); }, {} });
             items.push_back({ "Mute", onOff(session.mixer(currentTrack).mute.load()), [this](int) { session.toggleMute(currentTrack); }, {} });
             items.push_back({ "Solo", onOff(session.mixer(currentTrack).solo.load()), [this](int) { session.toggleSolo(currentTrack); }, {} });
-        }
-        items.push_back({ "Groove library", juce::String(Library::size) + " presets", {}, [this] { openGrooves(); } });
-        if (!isDrums())
-            items.push_back({ session.mixer(currentTrack).name + " octave", partOctaveLabel(),
-                              [this](int by) { transposePart(by); }, {} });
-        if (currentPage == Page::Scenes && !header) items.push_back(length);
-        if (currentPage == Page::Scenes && !header && clipAction().isNotEmpty())
-            items.push_back({ clipAction(), session.mixer(currentTrack).name, {}, [this] { menuOpen = false; pressScenes(Button::Y); } });
-        if (currentPage == Page::Mix && isDrums())
-            items.push_back({ voices ? "Track mixer" : "Drum mixer", session.mixer(currentTrack).name, {}, [this] { voices = !voices; menuOpen = false; } });
-        const int slot = targetScene();
-        const auto& audio = groove.scenes[(size_t) slot];
-        items.push_back({ "Record length", juce::String(recordBars) + (recordBars == 1 ? " bar" : " bars"),
-            [this](int by) { recordBars = juce::jlimit(1, kMaxSteps / kStepsPerBar, recordBars + by); }, {} });
-        items.push_back({ "Record audio", "Scene " + juce::String(slot + 1) + (audio.audioFile.isEmpty() ? "" : " / replace"), {}, [this, slot]
+        };
+        if (trackMenu && pickLevel > 0)
+            return pickerItems();
+        if (trackMenu)
         {
-            if (exportIn > 0 || !takes.empty()) return say("Wait for the current take or export");
-            juce::String error;
-            if (!session.startLoopRecording(slot, recordBars, error)) return say(error);
-            recording = menuOpen = false;
-            messageLeft = 0;
-            sceneColumn = slot;
-            turnPage(-(int) currentPage);
-        } });
-        if (loadAudio) items.push_back({ "Load audio / scene " + juce::String(slot + 1), audio.audioFile, {}, loadAudio });
-        if (audio.audioFile.isNotEmpty())
-        {
-            items.push_back({ "Audio playback", audio.loopBars ? juce::String(audio.loopBars) + " bars" : "Single play",
-                [this, slot](int by) { session.edit([&](Groove& g)
-                {
-                    auto& n = g.scenes[(size_t) slot].loopBars;
-                    n = juce::jlimit(0, kMaxSteps / kStepsPerBar, n + by);
-                }); }, {} });
-            items.push_back({ "Remove audio", audio.audioFile, {}, [this, slot]
+            // What kind of slot it is, then what plays in it.
+            const int moduleRow = (int) items.size();
+            items.push_back({ "Module", moduleNames[(size_t) groove.tracks[(size_t) currentTrack].module()], [this](int by)
             {
-                session.edit([&](Groove& g) { auto& s = g.scenes[(size_t) slot]; s.audioFile.clear(); s.loopBars = 0; s.audioBars = 1; });
-                menuOpen = false;
+                letGo();
+                session.edit([&](Groove& g)
+                {
+                    const int index = (int) g.tracks[(size_t) currentTrack].module();
+                    g.switchModule(currentTrack, (Module) wrap(index + by, 4));
+                });
+                step = macroRow = drumRow = octave = 0;
+                voices = false;
+                // The rows above Module change with it: stay on Module.
+                const auto rows = menuItems();
+                for (int i = 0; i < (int) rows.size(); ++i)
+                    if (rows[(size_t) i].name == "Module") menuCursor = i;
+            }, [this, moduleRow]
+            {
+                // A on Module opens the cascade from the top: what kind of instrument fills the slot.
+                pickKind = kindOfTrack();
+                pickBase = 1;
+                pickReturnRow = moduleRow;
+                openPicker(1);
             } });
-        }
-        items.push_back({ "Swing", juce::String(groove.swing) + "%", [this](int by) { session.edit([by](Groove& g) { g.swing = juce::jlimit(0, 66, g.swing + by * 3); }); }, {} });
-        items.push_back({ "Key", Scales::rootNames[(size_t) groove.key.root], [this](int by) { session.edit([by](Groove& g) { changeKey(g, { wrap(g.key.root + by, 12), g.key.scale }); }); }, {} });
-        items.push_back({ "Tuning", "A4   " + juce::String(groove.concertA) + " Hz", [this](int by)
-        {
-            session.edit([by](Groove& g)
+            if (isLooper())
             {
-                const auto& choices = Groove::tunings;
-                const int at = (int) (std::find(choices.begin(), choices.end(), g.concertA) - choices.begin());
-                g.concertA = choices[(size_t) wrap(at + by, (int) choices.size())];
-            });
-        }, {} });
-        items.push_back({ "Scale", Scales::all[(size_t) groove.key.scale].name, [this](int by) { session.edit([by](Groove& g) { changeKey(g, { g.key.root, wrap(g.key.scale + by, (int) Scales::all.size()) }); }); }, {} });
-        items.push_back({ "Play", session.isSongMode() ? "Whole song" : "One scene", [this](int) { playSong(!session.isSongMode()); }, {} });
-        items.push_back({ "Feel the kick", onOff(rumbleOn), [this](int) { rumbleOn = !rumbleOn; session.setSetting("KushRumble", rumbleOn ? "1" : "0"); }, {} });
-        items.push_back({ "Theme", themes[themeIndex], [this](int by)
-        {
-            themeIndex = wrap(themeIndex + by, (int) std::size(themes));
-            session.setSetting("KushTheme", juce::String(themeIndex));
-        }, {} });
-        items.push_back({ "Eyecandy", visualModes[visualModeIndex], [this](int by)
-        {
-            visualModeIndex = wrap(visualModeIndex + by, (int) std::size(visualModes));
-            session.setSetting("KushVisuals", juce::String(visualModeIndex));
-        }, {} });
-        if (audioSettings) items.push_back({ "Audio settings", "Devices / buffer", {}, audioSettings });
-        auto& engine = session.getEngine();
-        for (bool input : { true, false })
-        {
-            auto port = engine.getMackiePort(input);
-            items.push_back({ input ? "Mackie input" : "Mackie output", port.isEmpty() ? "Off" : port,
-                [&engine, input, port](int by)
+                const int layers = groove.scenes[(size_t) targetScene()].loop(currentTrack).layers();
+                items.push_back({ "Record loops", "Scene " + juce::String(targetScene() + 1) + (layers ? "  /  " + juce::String(layers) + (layers == 1 ? " layer" : " layers") : juce::String()),
+                                  {}, [this] { openLooper(targetScene()); } });
+            }
+            else if (isBreak())
+                items.push_back({ "Open slicer", "Choose a beat", {}, [this]
                 {
-                    juce::StringArray names;
-                    names.add({});
-                    if (input)
-                        for (auto d : engine.getMidiInputs()) names.add(d.name);
-                    else
-                        for (auto d : engine.getMidiOutputs()) names.add(d.name);
-                    int i = wrap(std::max(0, names.indexOf(port)) + by, names.size());
-                    if (i && input) engine.setMidiInputEnabled(i - 1, true);
-                    if (i && !input) engine.setMidiOutputEnabled(i - 1, true);
-                    engine.setMackiePort(input, names[i]);
-                }, {} });
+                    cuts.browse(Session::exportsFolder(), session.getBpm());
+                    slicing = true;
+                    menuCursor = 0;
+                } });
+            else
+            {
+                // Engine, type and preset: left and right step through each, A lists them all.
+                const auto* sound = findSound(groove.tracks[(size_t) currentTrack].sound);
+                const auto engine = sound != nullptr ? engineOf(*sound) : juce::String();
+                const auto type = sound != nullptr ? sound->category : juce::String();
+                const auto row = [&](const char* name, const juce::String& value, int level)
+                {
+                    const int at = (int) items.size();
+                    items.push_back({ name, value, [this, level](int by) { stepSound(level, by); }, [this, level, at, engine, type]
+                    {
+                        pickKind = isDrums() ? "Drums" : "Synth";
+                        pickEngine = engine;
+                        pickType = type;
+                        pickBase = level;
+                        pickReturnRow = at;
+                        openPicker(level);
+                    } });
+                };
+                row("Engine", engine, 2);
+                row("Type", type, 3);
+                row(isDrums() ? "Kit" : "Preset", sound != nullptr ? sound->name : juce::String(), 4);
+            }
+            if (!isLooper())
+            {
+                const int bars = groove.scenes[(size_t) sceneColumn].patterns[(size_t) currentTrack].steps / kStepsPerBar;
+                items.push_back({ "Pattern length", juce::String(bars) + (bars == 1 ? " bar" : " bars"),
+                                  [this](int by) { resizePattern(by); }, {} });
+                if (!isDrums())
+                    items.push_back({ "Octave", partOctaveLabel(), [this](int by) { transposePart(by); }, {} });
+            }
+            addMixer();
+            return items;
         }
-        if (selectMidi)
-            items.push_back({ "MIDI keyboard", midiName, selectMidi, {} });
-        if (pairMidi)
-            items.push_back({ "Pair Bluetooth MIDI", {}, {}, pairMidi });
-        if (isDrums()) items.push_back({ "Break slicer", session.mixer(currentTrack).name, {}, [this]
+        if (menuTab == MenuTab::Music)
         {
-            cuts.browse(Session::exportsFolder(), session.getBpm());
-            slicing = true;
-            menuCursor = 0;
-        } });
-        items.push_back({ "Import YouTube audio", video.busy ? "Downloading" : "", {}, [this]
+            items.push_back({ "Swing", juce::String(groove.swing) + "%", [this](int by) { session.edit([by](Groove& g) { g.swing = juce::jlimit(0, 66, g.swing + by * 3); }); }, {} });
+            items.push_back({ "Key", Scales::rootNames[(size_t) groove.key.root], [this](int by) { session.edit([by](Groove& g) { changeKey(g, { wrap(g.key.root + by, 12), g.key.scale }); }); }, {} });
+            items.push_back({ "Tuning", "A4   " + juce::String(groove.concertA) + " Hz", [this](int by)
+            {
+                session.edit([by](Groove& g)
+                {
+                    const auto& choices = Groove::tunings;
+                    const int at = (int) (std::find(choices.begin(), choices.end(), g.concertA) - choices.begin());
+                    g.concertA = choices[(size_t) wrap(at + by, (int) choices.size())];
+                });
+            }, {} });
+            items.push_back({ "Scale", Scales::all[(size_t) groove.key.scale].name, [this](int by) { session.edit([by](Groove& g) { changeKey(g, { g.key.root, wrap(g.key.scale + by, (int) Scales::all.size()) }); }); }, {} });
+            items.push_back({ "Play", session.isSongMode() ? "Whole song" : "One scene", [this](int) { playSong(!session.isSongMode()); }, {} });
+            return items;
+        }
+        if (menuTab == MenuTab::Audio)
         {
-            if (video.busy) return say("Still importing to Music/Kush");
-            video.id = VideoImport::videoID(juce::SystemClipboard::getTextFromClipboard());
-            typing = true;
-            menuCursor = 0;
-        } });
-        items.push_back({ "Full screen", {}, {}, [this] { if (onToggleFullScreen) onToggleFullScreen(); } });
+            items.push_back({ "Break slicer", session.mixer(currentTrack).name, {}, [this]
+            {
+                cuts.browse(Session::exportsFolder(), session.getBpm());
+                slicing = true;
+                menuCursor = 0;
+            } });
+            items.push_back({ "Import YouTube audio", video.busy ? "Downloading" : "", {}, [this]
+            {
+                if (video.busy) return say("Still importing to Music/Kush");
+                video.id = VideoImport::videoID(juce::SystemClipboard::getTextFromClipboard());
+                typing = true;
+                menuCursor = 0;
+            } });
+            return items;
+        }
+        if (menuTab == MenuTab::Devices)
+        {
+            if (audioSettings) items.push_back({ "Audio device", "Inputs, outputs, buffer", {}, audioSettings });
+            auto& engine = session.getEngine();
+            for (bool input : { true, false })
+            {
+                auto port = engine.getMackiePort(input);
+                items.push_back({ input ? "Mackie input" : "Mackie output", port.isEmpty() ? "Off" : port,
+                    [&engine, input, port](int by)
+                    {
+                        juce::StringArray names;
+                        names.add({});
+                        if (input)
+                            for (auto d : engine.getMidiInputs()) names.add(d.name);
+                        else
+                            for (auto d : engine.getMidiOutputs()) names.add(d.name);
+                        int i = wrap(std::max(0, names.indexOf(port)) + by, names.size());
+                        if (i && input) engine.setMidiInputEnabled(i - 1, true);
+                        if (i && !input) engine.setMidiOutputEnabled(i - 1, true);
+                        engine.setMackiePort(input, names[i]);
+                    }, {} });
+            }
+            if (selectMidi)
+                items.push_back({ "MIDI keyboard", midiName, selectMidi, {} });
+            if (pairMidi)
+                items.push_back({ "Pair Bluetooth MIDI", {}, {}, pairMidi });
+            return items;
+        }
+        if (menuTab == MenuTab::Options)
+        {
+            items.push_back({ "Feel the kick", onOff(rumbleOn), [this](int) { rumbleOn = !rumbleOn; session.setSetting("KushRumble", rumbleOn ? "1" : "0"); }, {} });
+            items.push_back({ "Mode", advanced ? "Goblin Mode" : "Wizard Mode", [this](int)
+            {
+                toggleMode();
+            }, {} });
+            items.push_back({ "Theme", themes[themeIndex], [this](int by)
+            {
+                themeIndex = wrap(themeIndex + by, (int) std::size(themes));
+                session.setSetting("KushTheme", juce::String(themeIndex));
+            }, {} });
+            items.push_back({ "Eyecandy", visualModes[visualModeIndex], [this](int by)
+            {
+                visualModeIndex = wrap(visualModeIndex + by, (int) std::size(visualModes));
+                session.setSetting("KushVisuals", juce::String(visualModeIndex));
+            }, {} });
+            items.push_back({ "Full screen", {}, {}, [this] { if (onToggleFullScreen) onToggleFullScreen(); } });
+            return items;
+        }
+        items.push_back({ "Tempo", juce::String(juce::roundToInt(session.getBpm())) + " BPM", [this](int by) { session.setBpm(std::round(session.getBpm()) + by); }, {} });
         items.push_back({ "New song", {}, {}, [this]
         {
             if (session.needsSaving() && !saveNow())
@@ -1114,7 +1543,7 @@ namespace Kush
             video.busy = false;
             if (video.process.getExitCode() != 0 || !video.result.existsAsFile())
                 say("Import failed. Check video access and length");
-            else if (menuOpen && !sceneMenu && !browsing && !choosingSong && !slicing && isDrums())
+            else if (menuOpen && !trackMenu && !sceneMenu && !browsing && !choosingSong && !slicing && menuTab == MenuTab::Audio)
             {
                 cuts.browse(Session::exportsFolder(), session.getBpm(), video.result);
                 slicing = true;
@@ -1126,7 +1555,7 @@ namespace Kush
         if (previewTrack >= 0 && (previewLeft -= seconds) <= 0)
             stopPreview();
 
-        const bool jamming = currentPage == Page::Jam && !menuOpen;
+        const bool jamming = currentPage == Page::Jam && !menuOpen && !isLooper();
         if (jamming)
         {
             if (std::abs(sticks.leftY) < .35f) lengthMoved = false;
@@ -1220,7 +1649,7 @@ namespace Kush
         if (typing)
             return { { Button::A, "Type" }, { Button::X, "Erase" }, { Button::Y, "Import" }, { Button::B, "Back" } };
         if (slicing)
-            return { { Button::A, "Choose" }, { Button::X, "Listen" }, { Button::Left, "Change" }, { Button::Right, "Change" }, { Button::LB, "Fine" }, { Button::RB, "Skip 10s" }, { Button::B, "Back" } };
+            return { { Button::A, "Choose" }, { Button::X, "Listen" }, { Button::Left, "Change" }, { Button::Right, "Change" }, { Button::LB, "Fine" }, { Button::RB, "Coarse" }, { Button::B, "Back" } };
         if (menuOpen)
         {
             const auto entries = menuItems();
@@ -1229,6 +1658,13 @@ namespace Kush
         }
         if (menuOpen)
             return { { Button::A, "Change" }, { Button::Left, "Less" }, { Button::Right, "More" }, { Button::B, "Back" } };
+        if (currentPage == Page::Scenes && trackHeader)
+            return { { Button::A, "Track options" }, { Button::X, "Mute track" }, { Button::Right, "Scenes" } };
+        if (loopPage())
+            return { { Button::A, "Choose" }, { Button::Y, "Record" }, { Button::Left, "Less" }, { Button::Right, "More" },
+                     looperOpen ? Hint { Button::B, "Back" } : Hint { Button::L3, "Undo" } };
+        if (currentPage == Page::Scenes && isLooper() && !header)
+            return { { Button::A, "Play scene" }, { Button::Y, "Open looper" }, { Button::X, "Mute track" } };
         switch (currentPage)
         {
             case Page::Scenes:
@@ -1238,18 +1674,18 @@ namespace Kush
                 return { { Button::A, "Play scene" }, { Button::X, "Mute track" }, { Button::Y, clipAction() }, { Button::B, "Hold to clear" } };
             case Page::Steps:
                 if (isBreak())
-                    return { { Button::A, "Slice" }, { Button::X, "Loudness" }, { Button::Y, "Remix" }, { Button::B, "Remove" }, { Button::L3, "Undo" } };
+                    return { { Button::A, "Slice" }, { Button::X, advanced ? "Edit note" : "Loudness" }, { Button::Y, "Remix" }, { Button::B, "Remove" }, { Button::L3, "Undo" } };
                 if (isDrums())
-                    return { { Button::A, "Hit (hold to paint)" }, { Button::X, "Loudness" }, { Button::Y, "Roll one" }, { Button::B, "Remove (hold: all)" }, { Button::L3, "Undo" } };
-                return { { Button::A, "Note (hold to stretch)" }, { Button::X, "Loudness" }, { Button::Y, "Roll one" }, { Button::B, "Remove (hold: all)" }, { Button::L3, "Undo" } };
+                    return { { Button::A, "Hit (hold to paint)" }, { Button::X, advanced ? "Edit note" : "Loudness" }, { Button::Y, "Roll one" }, { Button::B, "Remove (hold: all)" }, { Button::L3, "Undo" } };
+                return { { Button::A, "Note (hold to stretch)" }, { Button::X, advanced ? "Edit note" : "Loudness" }, { Button::Y, "Roll one" }, { Button::B, "Remove (hold: all)" }, { Button::L3, "Undo" } };
             case Page::Jam:
                 return { { Button::R3, recording ? "Stop recording" : "Record" }, { Button::LB, "Track" }, { Button::RB, "Track" }, { Button::L3, "Undo" } };
             case Page::Sound:
-                if (macroRow == 0 && down[(size_t) Button::A])
-                    return { { Button::Left, "Sound" }, { Button::Right, "Sound" }, { Button::LB, "Skip 16" }, { Button::RB, "Skip 16" } };
+                if (macroRow == 0 && isDrums())
+                    return { { Button::Left, "Pad" }, { Button::Right, "Pad" }, { Button::A, "Hold to hear" }, { Button::Down, "Shape" } };
                 if (macroRow == 0)
-                    return { { Button::Left, "Sound" }, { Button::Right, "Sound" }, { Button::A, "Hold to hear" }, { Button::X, "Bank" }, { Button::Y, "Bank" }, { Button::B, "Surprise me" } };
-                return { { Button::Left, "Less" }, { Button::Right, "More" }, { Button::A, "Listen" }, { Button::X, "Category" }, { Button::Y, "Category" }, { Button::B, "To zero" } };
+                    return { { Button::A, "Hold to hear" }, { Button::Down, "Shape" } };
+                return { { Button::Left, "Less" }, { Button::Right, "More" }, { Button::A, "Listen" }, { Button::B, "To zero" } };
             case Page::Mix:
                 if (voices && isDrums()) return { { Button::Up, "Voice" }, { Button::Left, "Less" }, { Button::Right, "More" }, { Button::A, "Next control" }, { Button::X, "Listen" }, { Button::B, "Tracks" } };
                 if (isDrums()) return { { Button::Up, "Level" }, { Button::X, "Mute" }, { Button::Y, "Solo" }, { Button::A, "Hold: pan" }, { Button::R3, "Drum mixer" } };

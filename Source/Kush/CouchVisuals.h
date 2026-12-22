@@ -105,6 +105,7 @@ namespace Kush
     struct AudioReactor
     {
         float bass = 0, mid = 0, high = 0, energy = 0, stereo = 0, kickPulse = 0;
+        float scopeMix = 0, scopeHold = 0;
         float masterHold = 0, masterHoldTimer = 0;
         std::array<float, kTracks> trackHolds {};
         std::array<float, kTracks> trackHoldTimers {};
@@ -128,6 +129,11 @@ namespace Kush
         {
             const float fdt = (float) dt;
             clock += dt;
+
+            // Hold across short rests so the logo does not flash between drum hits.
+            if (masterPeak > .004f) scopeHold = .18f;
+            else scopeHold = std::max(0.f, scopeHold - fdt);
+            scopeMix = std::clamp(scopeMix + fdt * (scopeHold > 0 ? 4.f : -2.f), 0.f, 1.f);
 
             // Track peak holds (silky classic console decay)
             for (int t = 0; t < kTracks; ++t)
@@ -181,7 +187,7 @@ namespace Kush
             const size_t nScope = scope.size();
             if (nScope >= 128)
             {
-                const size_t window = juce::jmin<size_t>(nScope, 256);
+                const size_t window = std::min<size_t>(nScope, 256);
                 const size_t offset = nScope - window;
 
                 // Simple 1-pole split on ~12kHz scope stream for true audio-driven low/mid/high + stereo width
@@ -216,7 +222,7 @@ namespace Kush
                 rawHigh = juce::jlimit(0.0f, 1.0f, juce::jmax(rawHigh, sHigh));
 
                 // Downsample latest 192 samples into 64-point smooth waveform ribbon
-                const size_t waveLen = juce::jmin<size_t>(nScope, 192);
+                const size_t waveLen = std::min<size_t>(nScope, 192);
                 const size_t waveStart = nScope - waveLen;
                 for (size_t i = 0; i < wave.size(); ++i)
                 {
@@ -774,7 +780,7 @@ namespace Kush
         // Live stereo Lissajous vectorscope trace when audio is flowing
         if (scope.size() >= 96 && energy > 0.02f)
         {
-            const size_t n = juce::jmin<size_t>(scope.size(), 180);
+            const size_t n = std::min<size_t>(scope.size(), 180);
             const size_t start = scope.size() - n;
             juce::Path lissajous;
             const float scale = 88.0f * (0.75f + 0.35f * intensity);

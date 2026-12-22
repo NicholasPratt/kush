@@ -20,4 +20,13 @@ namespace Kush
     const Sound& neighbourOf(const Sound&, int by);
     /** The first sound of the next or previous category of the same kind. */
     const Sound& nextCategory(const Sound&, int direction);
+
+    /** What plays a sound: a synth engine ("Super Saw"), "Sampler", "Drum Kit" or "Pulse 16". */
+    juce::String engineOf(const Sound&);
+    /** The engines with sounds of this kind, in browsing order. */
+    juce::StringArray enginesFor(bool drums);
+    /** The types (banks) an engine has sounds in, in list order. */
+    juce::StringArray typesFor(bool drums, const juce::String& engine);
+    /** An engine's sounds of one type, in list order. */
+    std::vector<const Sound*> soundsFor(bool drums, const juce::String& engine, const juce::String& type);
 }

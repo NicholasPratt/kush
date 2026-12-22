@@ -5,6 +5,7 @@
 #include <array>
 #include <vector>
 #include <optional>
+#include <map>
 
 /**
     The song as Kush sees it: eight tracks by eight scenes, with a pattern of steps in each cell.
@@ -35,6 +36,10 @@ namespace Kush
         bool fixedLength = false;
         int preset = -1;       // manual edits detach a part from the section arranger
         int feel = 0;          // local shuffle when the song swing is zero
+        /** Recorded control moves, by the Sound page control's name: one value (0 to 1) per step, or -1 where none. */
+        std::map<juce::String, std::vector<float>> automation;
+        /** A lane's value at a step and its fraction, gliding between written steps; -1 when the lane is empty. */
+        float automated(const juce::String& control, double step) const;
 
         /** The note of this pitch that starts here, or nullptr. */
         const Note* at(int step, int pitch) const;
@@ -48,7 +53,26 @@ namespace Kush
         bool operator==(const Pattern&) const = default;
     };
 
-    struct Scene
+    enum class Module { Instrument, Drums, Slicer, Looper };
+    inline constexpr const char* moduleNames[] { "Instrument", "Drums", "Beat slicer", "Looper" };
+
+    struct Loop
+    {
+        juce::String audioFile;
+        int audioBars = 1, loopBars = 0;
+        std::array<juce::String, 3> overdubs {};
+        std::array<bool, 4> muted {};
+        int layers() const
+        {
+            if (audioFile.isEmpty()) return 0;
+            int count = 1;
+            for (auto& file : overdubs) if (file.isNotEmpty()) ++count;
+            return count;
+        }
+        bool operator==(const Loop&) const = default;
+    };
+
+    struct Scene : Loop
     {
         std::array<Pattern, kTracks> patterns;
         std::array<int, kTracks> octaves {};
@@ -61,9 +85,15 @@ namespace Kush
             return shifted;
         }
 
-        juce::String audioFile;
-        int audioBars = 1;
-        int loopBars = 0; // zero plays once per scene launch
+        // Negative lane: the old scene-wide audio row. Songs move it into a Looper track when they open.
+        std::map<int, Loop> loops;
+        Loop& loop(int lane) { return lane < 0 ? static_cast<Loop&>(*this) : loops[lane]; }
+        const Loop& loop(int lane) const
+        {
+            static const Loop empty;
+            return lane < 0 ? static_cast<const Loop&>(*this) : loops.count(lane) ? loops.at(lane) : empty;
+        }
+        std::map<int, std::pair<Pattern, int>> parked;
         int repeats = 1;   // how many times the song plays it
 
         Section section = Section::Groove;
@@ -79,6 +109,13 @@ namespace Kush
     {
         juce::String sound;    // a name from SoundBank
         bool drums = false;
+        std::array<juce::String, 4> savedSounds {};
+        Module module() const
+        {
+            if (sound == "Looper") return Module::Looper;
+            if (sound.startsWith("Break ")) return Module::Slicer;
+            return drums ? Module::Drums : Module::Instrument;
+        }
         bool operator==(const TrackSettings&) const = default;
     };
 
@@ -93,6 +130,10 @@ namespace Kush
 
         /** The scenes the song plays, in order: those with something in them. */
         std::vector<int> songOrder() const;
+        void switchModule(int track, Module);
+        /** Moves the old Audio row's scene audio into a Looper track (an existing Looper, or the last track),
+            so every loop lives in a slot like any other. Returns the track, or -1 if there was nothing to move. */
+        int adoptSceneAudio();
 
         Scales::Key sceneKey(int index) const { return scenes[(size_t) index].key.value_or(key); }
         void setSceneKey(int index, std::optional<Scales::Key>);

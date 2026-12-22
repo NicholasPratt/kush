@@ -126,6 +126,12 @@ namespace Kush
             logo.applyTransform(juce::AffineTransform(1.12f, -.18f, 247, 0, 1, 290));
         }
 
+        /** How visible the button prompts are, `seconds` into the title: in from 10 s, out from 30 s, one second each. */
+        static float promptAlpha(double seconds)
+        {
+            return (float) juce::jlimit(0., 1., juce::jmin(seconds - 10, 31 - seconds));
+        }
+
         void paint(juce::Graphics& g, double seconds, double hour, juce::Rectangle<float> bounds)
         {
             const float t = (float) std::fmod(seconds, 48.);
@@ -174,6 +180,9 @@ namespace Kush
                 else g.setColour(juce::Colour(0xffff2bae));
                 g.fillPath(logo, shift);
             }
+            const float prompt = promptAlpha(seconds);
+            if (prompt <= 0) return;
+            g.beginTransparencyLayer(prompt);
             const juce::Rectangle<float> pill(445, 594 + bob * .35f, 390, 62);
             g.setColour(ink);
             g.fillRoundedRectangle(pill, 31);
@@ -181,6 +190,7 @@ namespace Kush
             g.drawRoundedRectangle(pill, 31, 2);
             g.setFont(juce::Font(juce::FontOptions(26, juce::Font::bold)));
             g.drawText("PRESS A TO ENTER", pill, juce::Justification::centred);
+            g.endTransparencyLayer();
         }
     };
 }

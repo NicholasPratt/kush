@@ -45,14 +45,14 @@ namespace Kush
         struct Position { int scene; double step, elapsed; int remaining; };
         Position position() const;
         double getStep() const { return position().step; }
-        bool startLoopRecording(int slot, int bars, juce::String& error);
+        bool startLoopRecording(int slot, int bars, juce::String& error, int lane = -1, bool overdub = false);
         juce::String finishLoopRecording(bool cancel);
         bool capturing() const { return capture != nullptr; }
         bool takeReady() const { return capture && (capture->failed || capture->written == capture->total || !isPlaying()); }
         float takeProgress() const { return capture ? (float) capture->written.load() / capture->total : 0.f; }
         float inputPeak() const { return capture ? capture->inputPeak.load() : 0.f; }
         int takeBars() const { return captureBars; }
-        bool importLoop(int slotIndex, const juce::File&, juce::String& error);
+        bool importLoop(int slotIndex, const juce::File&, juce::String& error, int lane = -1);
 
         /** Keeps scene changes on time. Call it often. */
         void tick();
@@ -68,6 +68,8 @@ namespace Kush
         bool hugeEnabled() const;
         void toggleHuge();
         void setSound(int track, const Sound&);
+        /** What plays in a track, which is also its name: "Super Saw", "Drum Kit", "Looper"... */
+        juce::String instrumentName(int track) const;
         /** One control on the Sound page, 0 to 1. */
         struct Macro
         {
@@ -75,10 +77,12 @@ namespace Kush
             std::function<float()> get;
             std::function<void(float)> set;
             std::function<juce::String()> text;
+            float step = .04f;   // one press of left or right; a whole choice for switches and lists
         };
         /** What can be shaped on a track. `drumRow` picks the pad on a drum track. */
         std::vector<Macro> drumMix(int track, int row);
-        std::vector<Macro> getMacros(int track, int drumRow);
+        /** `deep`: Wizard Mode's extra controls, for the engine, the pad's mix or the slices. */
+        std::vector<Macro> getMacros(int track, int drumRow, bool deep = false);
         /** The right stick: opens or closes the track's filter, and adds bite. Amounts are -1 to 1. */
         void sweepFilter(int track, float cutoff, float resonance);
         TrackParams& mixer(int track) { return engine.getTrack(track); }
@@ -134,7 +138,8 @@ namespace Kush
         Project project { engine };
         std::unique_ptr<LoopCapture> capture;
         juce::File takeFile;
-        int captureBars = 1;
+        int captureBars = 1, captureLane = -1, captureScene = 0;
+        bool addingLayer = false;
         bool previousClick = false;
         Groove groove, rendered;
         std::vector<Placed> placed;

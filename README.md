@@ -19,13 +19,13 @@ engine, synth, samplers and effects.
 ## Testing with a mouse
 
 Click the page tabs, the controller prompts along the bottom, or **Play** and **Menu**.
-In the menu, click the arrows to change values. Scroll or use the arrows at the top to see more rows.
+In the menu, click the arrows to change values. Click a tab or use **LT / RT** to cycle through **Music**, **Slicer**, **Audio settings**, **Options** and **Song**.
 Click outside to go back.
 
-- **Scenes** — Click a track name to select it, or a grid cell to launch its scene. Right-click a track to mute.
+- **Scenes** — Click a track name on the left to open its options, or a grid cell to launch its scene. Right-click a track to mute.
   Click **Scene** or **Song** at the bottom to choose what plays.
 - **Steps** — Click to toggle a hit or note. Drag across a row to paint drums or stretch a note.
-  Right-click to change loudness. Scroll for more pitches and click a row label to audition it.
+  Right-click to change loudness in Wizard Mode or edit the note in Goblin Mode. Scroll for more pitches and click a row label to audition it.
 - **Jam** — Hold a pad to play. Scroll to change octaves or drum banks.
 - **Sound** — Click a preset name to go forward, right-click to go back. Click the drum label to change pads.
   Drag a colored bar to shape the sound. The wheel adjusts the selected control.
@@ -40,8 +40,8 @@ one and they all control the same session.
 | Everywhere | |
 |---|---|
 | Start | Play / stop |
-| Back | Menu: tempo, swing, key, scale, pattern length, song mode, songs, export |
-| LT / RT | Previous / next page |
+| Back | Menu: tempo, swing, key, scale, song mode, songs, export |
+| LT / RT | Previous / next page or menu tab |
 | LB / RB | Previous / next track |
 | D-pad or left stick | Move |
 | Right stick | The track's filter: up and down opens and closes it, across adds resonance |
@@ -55,13 +55,14 @@ The bottom of the screen always shows what the other buttons do.
   the whole scene to the next free column. On a scene's number, **X** sets how
   many times the song plays it. Click the right stick to switch **Start** between looping one **Scene** and
   playing the whole **Song**, scene after scene. Playing a scene with **A** goes back to **Scene**.
-- **Steps** writes patterns. On drums, hold **A** and move to paint hits. On other tracks every row is in
-  key: hold **A** and move across to stretch a note, or up and down to change it. **X** steps through
+- **Steps** writes patterns. On drums, hold **A** and move to paint hits. On melodic tracks Wizard Mode shows the notes in key and Goblin Mode shows all semitones.
+  To edit, hold **A** and move across to stretch a note, or up and down to change it. In Wizard Mode, **X** steps through
   normal, accent and quiet. **Y** rolls a new pattern that suits the track.
 - **Jam** turns the D-pad and face buttons into eight pads, always in key. Click the right stick to
   record into the pattern as it loops. The left stick changes octave, or reaches the other drum pads.
-- **Sound** picks from over 1,000 sounds and shapes them, with dirt, echo, reverb and **Duck**, which
-  pumps the track against the kick.
+- **Sound** picks from over 1,500 sounds and shapes them, with dirt, echo, reverb and **Duck**, which
+  pumps the track against the kick. Synths also have **Pump**, which dips the sound on every beat
+  without needing a kick. **Pump rate** sets one beat, half a beat or two beats.
 - **Mix** has levels, pan, mute and solo. Press **B** for **Huge**. It balances bass and treble as
   you play, raises quiet passages and reins in loud ones. The peak limiter stays on in both modes.
   Your song remembers the switch and it applies to WAV exports too.
@@ -70,41 +71,70 @@ The bottom of the screen always shows what the other buttons do.
 
 In Song mode the header shows the playing scene and how many passes remain, including the current pass.
 Each clip has its own playhead. You can move the selection without moving playback.
-**Back** opens controls for the current page, track and scene. In Jam, use **- bar** and **+ bar**,
-flick the left stick vertically or change **Jam loop** in the menu. The bar counter and strip follow
+**Back** opens Music. Press **LT** once to reach Song and adjust **Tempo**.
+In Jam, use **- bar** and **+ bar** or flick the left stick vertically. The bar counter and strip follow
 the selected pattern. Shortening a pattern trims notes, and **L3** undoes it.
 
-On a drum track in **Mix**, press **R3** or choose **Drum mixer**. Pick a voice with up or down.
+On a drum track in **Mix**, press **R3**. Pick a voice with up or down.
 **A** cycles through level, pan, reverb, delay and distortion. Try distortion on the Kick row
 for a harder attack. Each voice has its own drive, initially off, before pan and both sends.
 The same distortion control is on **Sound** for the selected pad. Left and right adjust the selected value.
 Press **X** to audition the voice or click its name. Drag across a value to set it directly.
 **B** returns to the track mixer.
 
+## Switch modules
+
+In **Scenes**, move left past the first scene to the track headers. Use up and down to choose a track, then press **A** or click its name. **Module** is selected first. Use left and right to switch between
+Instrument, Drums, Beat slicer and Looper. Each keeps its sound choice and patterns across
+the eight scenes. Switching back restores the part. The mixer channel stays in place.
+Each track is named after what plays in it, such as **Super Saw**, **Drum Kit**, **Karplus** or **Looper**. A second
+track with the same instrument gets a number, as in **Super Saw 2**.
+
+The track menu is where a slot's sound is chosen. **Module** comes first, then **Engine** (Super Saw, Phat Pulse,
+String Machine, Karplus, Analog, Pocket FM...), **Type** (Bass, Leads, Stabs, Plucks, Keys, Pads, Strings...) and
+**Preset**. Left and right step through each one and you hear the change straight away. Changing Engine keeps the
+Type when it can. **A** on a row lists every choice at that level and marks the current one **Playing**. **B** returns
+to the row. **A** on **Module** walks the whole way down: **Synth**, **Drums**, **Sampler**, **Slicer** or **Looper**,
+then engine, type and sound.
+In Steps, the selected pitch stays near the middle of the piano roll.
+
+**Back → Options → Mode** switches between Wizard Mode (the default, simpler) and Goblin Mode (every control).
+Wizard Mode keeps the slicer focused on choosing, trimming and playing a beat.
+Goblin Mode adds control over cut points, voices and resolution.
+
 ## Record a loop
 
-Open **Back > Audio settings** and enable one input for mono or two for stereo. Kush uses the
+Open **Back → Audio settings → Audio device** and enable one input for mono or two for stereo. Kush uses the
 first two enabled inputs. Use headphones so the metronome stays out of the microphone.
 
-On Scenes, right-click the **Audio** square or select the column and open **Back**.
+Choose the Looper module and press **Y** on its scene cell. You can also choose **Record loops** in its track
+menu. The looper screen shows that scene's four layers and everything needed to record them.
+Up and down choose a row, left and right change it, and **A** acts. **Y** records right away and **B** leaves.
+Click a layer to mute it. A looper track's Steps, Jam and Sound pages show the same screen for the current scene.
 Choose **Record length** (1 to 64 bars), then **Record audio**. The scene starts with a
 one-bar count-in. The input meter works during the count-in and the red bar shows recording
 progress. Kush writes a 24-bit WAV into the song and plays the loop when the take finishes.
-**Start** finishes early and **B** cancels. **L3** undoes a replacement. Recording replaces
-the audio slot and leaves the instrument clips alone. Jam's **R3** still records notes.
+**Start** finishes early and **B** cancels. **L3** undoes a replacement. Choose **Overdub** to add a take at the current loop length while earlier layers play.
+There are four layers including the first take. Select a layer to mute or unmute it.
+**Undo last layer** removes the newest take. **Record audio** and **Load audio** replace the stack.
 
-## Add scene audio
+## Add an audio file
 
-Click **+** in the **Audio** row or select **Load audio** in the menu. Kush copies the file into
-the song. Click the loaded slot or open **Audio playback**. Choose 1 to 64 bars to retrigger
+Audio lives in Looper tracks like any other part. Make any of the eight tracks a Looper, open its screen
+and choose **Load audio**. Kush copies the file into the song. Use **Audio playback**. Choose 1 to 64 bars to retrigger
 at that interval, or go left from one bar to **Single play**. Single play starts once per scene
 in the song, even across repeats. Returning to the scene or wrapping the transport starts it again.
 Audio runs at its original speed. A shorter interval cuts the file and a longer one leaves silence.
-**Remove audio** clears the slot. **L3** undoes the edit.
+**Remove audio** clears the scene's loop. **L3** undoes the edit.
+
+Songs made with the old **Audio** row open with that audio in a Looper track. Kush uses an existing
+Looper track, otherwise the last track. Its instrument and notes are kept, so switching its Module back restores them.
 
 ## Play a long lead over a short beat
 
-Select the lead in **Steps**, press **Back** and move left or right on the row with the track name and **pattern**. Try eight bars. Leave the drums at one bar. Use **Edit bar** to jump to bar five and write an answer to the opening melody. With a mouse, use the **Length** and **Bar** arrows above the notes.
+Open the lead's track header in **Scenes** and set **Pattern length** to eight bars. Leave the drums at one bar. In **Steps**, use the **Length** and **Bar** arrows above the notes or click a miniature bar at the bottom right. The outline follows your selection. The highlighted bar and moving line follow playback.
+
+In **Goblin Mode**, press **X** over a note or right-click it to edit pitch or pad, velocity, length and position, or duplicate the note. **Set as beat one** rotates the current pattern so the selected note starts on step one. Earlier notes wrap to the end. A sustained note crossing the new boundary is split into two notes. **L3** undoes the rotation.
 
 Each track in each scene can run from 1 to 64 bars. Extending a hand-written part repeats its notes. Shortening it trims the end. The longest part sets the scene length, including empty bars you leave for recording. Shorter parts loop independently and restart together at the scene boundary. For example, a three-bar phrase over an eight-bar lead plays twice and then plays its first two bars.
 
@@ -112,7 +142,7 @@ Each track in each scene can run from 1 to 64 bars. Extending a hand-written par
 
 ![Groove browser](docs/screenshots/1-grooves.png)
 
-Click **Grooves** or press **Back**, **Down**, **A**. Start from Scenes for the whole scene or Steps for one track. **X** switches between them. Use **LB/RB** for families, **Up/Down** for styles and **Left/Right** for variations. Triggers jump eight variations. **Y** picks a surprise. Press **Start** to listen, **A** to keep it or **B** to go back.
+In Scenes, double-tap **A** on a column header or double-click its number, then select **Groove**. For one track, click **Grooves** in Steps. **X** switches between them. Use **LB/RB** for families, **Up/Down** for styles and **Left/Right** for variations. Triggers jump eight variations. **Y** picks a surprise. Press **Start** to listen, **A** to keep it or **B** to go back.
 
 The 5,120 choices combine 80 original style templates with 64 rhythmic and melodic variations each. They use your sounds and key. Applying a groove on Scene 1 sets the song tempo to the displayed BPM. Later scenes keep the current tempo. Individual parts can repeat across variations. Rhythmic references include [UK garage](https://www.musicradar.com/how-to/uk-garage-tutorial), [Amapiano](https://articles.roland.com/production-hacks-creating-amapiano-tracks/) and [jungle and drum and bass](https://www.musicradar.com/how-to/program-6-different-jungle-6-dnb-grooves).
 
@@ -120,18 +150,32 @@ In Scenes, copy a groove with **Y** on its column header. Move to the top of a c
 
 ## Try it from the couch
 
-On **Sound**, move up to the sound name. **X/Y** switch banks. Hold **A** while moving left or
-right to listen, or hold **A** and tap **LB/RB** to skip 16 sounds. **B** picks a surprise from
-the same bank and keeps your notes. Click the left stick to undo a sound change.
+**Sound** only shapes the sound; choose it, or change the slot's module, in the track menu. Hold **A** to hear it.
+On a drum track, left and right on the name pick the pad to shape. **B** on a control returns it to zero.
+
+In **Goblin Mode** the Sound page goes deeper, depending on the slot:
+
+- **Analog:** the voice itself: saw, pulse, pulse width and its source, sub, noise, range, low cut, key follow,
+  envelope invert and type, the filter LFO, vibrato, LFO rate, delay and shape, voices, chorus and hiss.
+- **Drum Kit and Slicer:** each pad's channel in the drum mixer (attack, choke, reverb and echo sends), plus the kit's
+  volume and touch. On a Slicer track each pad is one slice of the break.
+- **Sampler:** fine tune, start, loop, loop start, touch and volume.
+- **Pocket engines** (Super Saw, Phat Pulse, String Machine, Karplus, Pocket FM, Strings, Wub): their volume.
 
 - Try **Pulse 16** on Drums or Perc. Hold **A** and move up or down to hear each part.
   **Bounce** changes how far the pitch drops and **Clang** adds a metallic edge.
 - On any melodic track try **Pocket FM** for plucks, **Strings** for swelling chords or **Wub Bass**
   for a moving bassline. Hold a long bass note and adjust **Wub speed** to hear the rhythm change.
   Each new bank includes 256 variations generated from 16 families and 16 playing styles.
-- Open **Back → Theme** and use left or right to switch between Kush, Ice Station, Solar Flare,
+- Melodic banks are grouped by type: **Pumping**, **Bass**, **Leads**, **Stabs**, **Plucks**, **Keys**, **Pads**,
+  **Strings** and more. Each type mixes engines. **Super Saw** stacks seven detuned saws (**Detune**, **Width**).
+  **Phat Pulse** layers two drifting pulses over a sub (**Motion**, **Sub**). **String Machine** runs octave
+  saws through an ensemble (**Octaves**, **Ensemble**). **Karplus** plucks a modelled string (**Ring**, **Pick**).
+  Each recipe has Bright, Dark, Wide, Soft, Tight, Long and Hollow versions, plus a ready-pumped
+  version in **Pumping**.
+- Open **Back → Options → Theme** and use left or right to switch between Kush, Ice Station, Solar Flare,
   After Hours, or Astral. The choice stays with the app.
-- **Back → Tuning** changes the pitch of the song’s melodic instruments. Start at the default
+- **Back → Music → Tuning** changes the pitch of the song’s melodic instruments. Start at the default
   440 Hz and tap left twice for 432 Hz. Left and right cycle through 415, 424, 432, 436,
   440, 442, 444 and 448 Hz. Lower settings make the same notes sound a little deeper.
   Drums, breaks, note positions and tempo stay the same. Tuning is saved per song and applies
@@ -141,11 +185,19 @@ the same bank and keeps your notes. Click the left stick to undo a sound change.
 
 ### Break slicer
 
-Select Drums or Perc, then **Back → Break slicer**. Try the built-in break or choose a file from
-Music, Music/Kush or Downloads. Use left and right on Start and Length. Press **X** to listen before cutting. Hold **LB** for fine
-adjustments or **RB** on Start to jump ten seconds. Select **Cut into 16 pads** to replace the
-track's kit across your song and write the current scene's pattern. The cuts are equal in time.
-Kush adjusts pitch to fit one bar at the current tempo, up to two octaves either way.
+On any track, choose **Back → Slicer → Break slicer**. Try the built-in beat or select a file
+from Music, Music/Kush or Downloads. Press **X** to preview, then **Cut into 16 pads** to
+switch the track to the slicer and write the selected scene's pattern.
+
+For files, adjust **Start** and **Finish**. Hold **LB** for fine trim or **RB** for coarse trim.
+For recordings over 32 seconds, **Move window** shifts the whole selection.
+Kush estimates the number of four-beat bars from the repeating attacks and song tempo.
+Adjust **Bars** if the estimate sounds too fast or slow. **Pitch** offsets the fitted speed
+by up to an octave. Total playback speed is limited to a quarter through four times the original.
+
+Goblin Mode lets you snap cuts to nearby transients or use 16 equal divisions. In **Mono**,
+each pad cuts off the last one. **Poly** lets different pads overlap. **12-bit** reduces
+amplitude resolution while keeping the sample rate. These settings are applied when you cut.
 
 Press **Start** to listen, **Y** on Steps to remix and **L3** to undo. Jam plays slices 1–8,
 then 9–16 when you move the left stick right from the centre octave. Cuts are stored in
@@ -153,10 +205,9 @@ Music/Kush/Slices. Keep that folder if you want to switch kits and undo back to 
 
 ### YouTube and MIDI
 
-For audio you own or have permission to use, choose **Back → Import YouTube audio**.
+For audio you own or have permission to use, choose **Back → Slicer → Import YouTube audio**.
 Copy a YouTube link before opening the screen or type the video ID using the D-pad and **A**.
-**X** deletes a character and **Y** imports. Kush saves a WAV under Music/Kush. Stay in the menu
-on a drum track to open the slicer when it finishes. Public videos up to 20 minutes are supported,
+**X** deletes a character and **Y** imports. Kush saves a WAV under Music/Kush. Stay on the Slicer tab to open the slicer when it finishes. Public videos up to 20 minutes are supported,
 with a 150 MB download limit. Access restrictions or site changes can prevent downloads.
 
 The importer calls yt-dlp and FFmpeg, and yt-dlp needs Node for most videos. Run
@@ -165,7 +216,7 @@ Windows. Run it again when imports stop working: YouTube changes often and yt-dl
 and Linux, install FFmpeg and Node on the system. Kush also finds yt-dlp and FFmpeg on your PATH.
 The local environment is for the app in this checkout's build folder.
 
-Open **Back > Audio settings** to choose the audio device, channels, sample rate and buffer size.
+Open **Back → Audio settings → Audio device** to choose the audio device, channels, sample rate and buffer size.
 Available choices depend on the driver.
 
 For Mackie Control, pair a Bluetooth MIDI surface in Windows settings or use the Bluetooth MIDI
@@ -173,7 +224,7 @@ pairing panel on macOS. Select its ports under **Mackie input** and **Mackie out
 Use the surface's MCU mode and keep **MIDI keyboard** on a separate input or Off.
 Play and Stop control Kush transport. Record opens Jam and toggles pattern recording.
 
-On macOS choose **Back → Pair Bluetooth MIDI** and connect in the system panel. That panel may
+On macOS choose **Back → Audio settings → Pair Bluetooth MIDI** and connect in the system panel. That panel may
 need a mouse. Select the paired device under **MIDI keyboard** with left or right. USB MIDI
 works too. Play the selected track, or click the right stick in Jam to record the pitch and
 velocity you play. Drums use MIDI notes 48–63. Select Off to disconnect.
