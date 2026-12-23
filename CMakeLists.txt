@@ -220,6 +220,7 @@ target_sources(HachiStudioTests PRIVATE
     Source/Audio/MasterAnalysis.cpp
     Source/Audio/ChordDetect.cpp
     Source/Audio/PitchCorrect.cpp
+    Source/Audio/VocoderEffect.cpp
     Source/Audio/NoiseReduction.cpp
     Source/Project/Project.cpp
     Source/Project/DrumClip.cpp

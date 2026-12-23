@@ -562,6 +562,533 @@ namespace Kush
             }
         }
 
+        //----------------------------------------------------------------------
+        // SYNTH PANEL MASCOTS: Mad Synth Tinkerer Goblin & Arcane Synth Wizard (36 x 28)
+        //----------------------------------------------------------------------
+        inline constexpr std::array<PixelPaletteEntry, 22> kSynthGoblinPalette {{
+            { 'k', 0xff100b18 }, // crisp dark outline
+            { 'g', 0xff49b837 }, // goblin skin mid moss green
+            { 'G', 0xff89ff4a }, // goblin skin bright highlight
+            { 'd', 0xff24661d }, // goblin skin shadow
+            { 'h', 0xff2c3a22 }, // wild hair tuft
+            { 'y', 0xffe8a923 }, // brass goggles / dial ring
+            { 'Y', 0xfffff275 }, // bright electric spark / brass gleam
+            { 'e', 0xff4cf7ff }, // glowing cyan goggle lenses!
+            { 'E', 0xffd1ffff }, // goggle lens bright shine
+            { 'w', 0xfffaf6e6 }, // snaggletooth / bright white core
+            { 'r', 0xffff4d36 }, // red LED / overdrive glow / tongue
+            { 'o', 0xffff9b26 }, // amber LED / warm spark
+            { 'm', 0xff3b374d }, // synth chassis mid gunmetal
+            { 'M', 0xff625c7d }, // synth chassis bevel highlight
+            { 's', 0xff1f1c2e }, // synth chassis dark shadow / screen bg
+            { 'c', 0xff36e89b }, // glowing green CRT trace / slime
+            { 'L', 0xffb8ff3b }, // electric lime ooze / spark
+            { 'v', 0xff5e3a28 }, // ragged mechanic vest
+            { 'p', 0xff9f5cff }, // purple plasma coil core
+            { 'P', 0xffdbb8ff }, // plasma gleam
+            { 'b', 0xff7a4d2b }, // wooden side cheek mid
+            { 'B', 0xffab7244 }, // wooden side cheek highlight
+        }};
+
+        // Frame 0: Cranking left filter dial, left Tesla coil crackling!
+        inline constexpr std::array<const char*, 28> kSynthGoblinFrame0 {{
+            "....Y...........................k...",
+            "...YLY.........................kpk..",
+            "....k............kkhkk.........kPk..",
+            "...kpk..........khGGGhk........ksk..",
+            "...kPk.........kGGGGGGGk.......ksk..",
+            "...ksk....kkk.kkyyyyyyykk..kkk.ksk..",
+            "...ksk...kGdgkyEeEkyEeEykgGGgk.ksk..",
+            "...ksk...kGddkyeeekyeeekgddGGk.ksk..",
+            "...ksk....kkkykGGkwkwkGGkdkkk..ksk..",
+            "...ksk.......kkGGwrrrwGGkk.....ksk..",
+            "...ksk........kkdgggggddk......ksk..",
+            "...ksk.......kGdvvvvvvvdk......ksk..",
+            "...ksk......kGGdvvvvvvvGgk.....ksk..",
+            "...ksk.....kGGgdvvvvvvvgGGk....ksk..",
+            "..kMMMkkkkkGGg.kdvvvvvdk.gGGkkkMMMk.",
+            ".kBMMMMMMMMgGk..kkkkkkk..kGMMMMMMBk.",
+            ".kBmmssssssMMmmmmmmmmmmmmMMssmmMMBk.",
+            ".kBmsscLccsmmMkkMMkkMMkkMmmrsmmMMBk.",
+            ".kBmscLscLsmmkYykkyykkyykmmosmmMMBk.",
+            ".kBmssccccsmmkyykkYykkyykmmsLmmMMBk.",
+            ".kBmmssssssmmMkkMMkkMMkkMmmssmmMMBk.",
+            ".kBmmmmmmmmmmmmmmmmmmmmmmmmmmmmMMBk.",
+            ".kBmmMkkkkMmmmMkkMMkkMMkkMmmMkkMMBk.",
+            ".kBmmkGLLGkmMmkyykkyykkyykMmkppMMBk.",
+            ".kBmmMkkkkMmmmMkkMMkkMMkkMmmMkkMMBk.",
+            ".kBssssssssssssssssssssssssssssssBk.",
+            "..kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk..",
+            "...................................."
+        }};
+
+        // Frame 1: Bouncing with wild grin, twisting both dials!
+        inline constexpr std::array<const char*, 28> kSynthGoblinFrame1 {{
+            "....................................",
+            "....k............kkhkk..........k...",
+            "...kpk..........khGGGhk........kpk..",
+            "...kPk.........kGGGGGGGk.......kPk..",
+            "...ksk....kkk.kkyyyyyyykk..kkk.ksk..",
+            "...ksk...kGdgkyEeEkyEeEykgGGgk.ksk..",
+            "...ksk...kGddkyeeekyeeekgddGGk.ksk..",
+            "...ksk....kkkykGGkwkwkGGkdkkk..ksk..",
+            "...ksk.......kkGGwrrrwGGkk.....ksk..",
+            "...ksk........kkdgggggddk......ksk..",
+            "...ksk........kdvvvvvvvdk......ksk..",
+            "...ksk.......kGdvvvvvvvGgk.....ksk..",
+            "...ksk......kGGdvvvvvvvgGGk....ksk..",
+            "...ksk......kGGgdvvvvvddGGk....ksk..",
+            "..kMMMkkkkkkkGGgkdvvvdkgGGkkkkkMMMk.",
+            ".kBMMMMMMMMMMgGk.kkkkk.kGgMMMMMMMBk.",
+            ".kBmmssssssMMmmmmmmmmmmmmMMssmmMMBk.",
+            ".kBmsscLccsmmMkkMMkkMMkkMmmosmmMMBk.",
+            ".kBmssccLssmmkyykkYykkyykmmrsmmMMBk.",
+            ".kBmsLcccssmmkYykkyykkYykmmssmmMMBk.",
+            ".kBmmssssssmmMkkMMkkMMkkMmmsLmmMMBk.",
+            ".kBmmmmmmmmmmmmmmmmmmmmmmmmmmmmMMBk.",
+            ".kBmmMkkkkMmmmMkkMMkkMMkkMmmMkkMMBk.",
+            ".kBmmkccLckmMmkyykkyykkyykMmkPpMMBk.",
+            ".kBmmMkkkkMmmmMkkMMkkMMkkMmmMkkMMBk.",
+            ".kBssssssssssssssssssssssssssssssBk.",
+            "..kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk..",
+            "...................................."
+        }};
+
+        // Frame 2: Yanking right overdrive lever, right Tesla coil zapping!
+        inline constexpr std::array<const char*, 28> kSynthGoblinFrame2 {{
+            "...............................Y....",
+            "....k.........................YLY...",
+            "...kpk............kkhkk........k....",
+            "...kPk...........khGGGhk......kpk...",
+            "...ksk..........kGGGGGGGk.....kPk...",
+            "...ksk.....kkk.kkyyyyyyykk.kkkksk...",
+            "...ksk....kGdgkyEeEkyEeEykgGGgksk...",
+            "...ksk....kGddkyeeekyeeekgddGGksk...",
+            "...ksk.....kkkykGGkwkwkGGkdkkkksk...",
+            "...ksk........kkGGwrrrwGGkk...ksk...",
+            "...ksk.........kkdgggggddk....ksk...",
+            "...ksk........kdvvvvvvvGgk....ksk...",
+            "...ksk.......kGdvvvvvvvgGGk...ksk...",
+            "...ksk......kGGdvvvvvvvddGGk..ksk...",
+            "..kMMMkkkkkkGGg.kdvvvvdk.gGGkkMMMk..",
+            ".kBMMMMMMMMgGk..kkkkkkk..kGgMMMMBk..",
+            ".kBmmssssssMMmmmmmmmmmmmmMMssmmMMBk.",
+            ".kBmssccLssmmMkkMMkkMMkkMmmrsmmMMBk.",
+            ".kBmsLscLscmmkyykkyykkYykmmrsmmMMBk.",
+            ".kBmsscLccsmmkYykkyykkyykmmosmmMMBk.",
+            ".kBmmssssssmmMkkMMkkMMkkMmmsLmmMMBk.",
+            ".kBmmmmmmmmmmmmmmmmmmmmmmmmmmmmMMBk.",
+            ".kBmmMkkkkMmmmMkkMMkkMMkkMmmMkkMMBk.",
+            ".kBmmkLccLkmMmkyykkyykkyykMmkPPmmBk.",
+            ".kBmmMkkkkMmmmMkkMMkkMMkkMmmMkkMMBk.",
+            ".kBssssssssssssssssssssssssssssssBk.",
+            "..kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk..",
+            "...................................."
+        }};
+
+        // Frame 3: OVERDRIVE SURGE — twin Tesla bolts, glowing goggles & full VU blast!
+        inline constexpr std::array<const char*, 28> kSynthGoblinFrame3 {{
+            "...Y.Y........................Y.Y...",
+            "..YLwLY.........kkhkk........YLwLY..",
+            "...YkY.........khGGGhk........YkY...",
+            "...kPk........kGGGGGGGk.......kPk...",
+            "...ksk...kkk.kkyyyyyyykk..kkk.ksk...",
+            "...ksk..kGdgkyEEekyEEekykgGGgksk....",
+            "...ksk..kGddkyEeekyEeekygddGGksk....",
+            "...ksk...kkkykGGkwkwkwGGkdkkkksk....",
+            "...ksk......kkGGwrrrrrwGGkk...ksk...",
+            "...ksk.......kkdgggggggddk....ksk...",
+            "...ksk......kGdvvvvvvvvvGgk...ksk...",
+            "...ksk.....kGGdvvvvvvvvvgGGk..ksk...",
+            "...ksk....kGGgdvvvvvvvvvddGGk.ksk...",
+            "...ksk....kGGg.kdvvvvvdk.gGGk.ksk...",
+            "..kMMMkkkkkGg...kkkkkkk...gGkkMMMk..",
+            ".kBMMMMMMMMk...............kMMMMMBk.",
+            ".kBmmssssssMMmmmmmmmmmmmmMMssmmMMBk.",
+            ".kBmsLccLscmmMkkMMkkMMkkMmmrsmmMMBk.",
+            ".kBmscLscLsmmkYykYykYykYymmorsmMMBk.",
+            ".kBmsLccLscmmkYykYykYykYymmosLmMMBk.",
+            ".kBmmssssssmmMkkMMkkMMkkMmmsLmmMMBk.",
+            ".kBmmmmmmmmmmmmmmmmmmmmmmmmmmmmMMBk.",
+            ".kBmmMkkkkMmmmMkkMMkkMMkkMmmMkkMMBk.",
+            ".kBmmkGLLGkmMmkyykkyykkyykMmkPPmmBk.",
+            ".kBmmMkkkkMmmmMkkMMkkMMkkMmmMkkMMBk.",
+            ".kBssssssssssssssssssssssssssssssBk.",
+            "..kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk..",
+            "...................................."
+        }};
+
+        //----------------------------------------------------------------------
+        // WIZARD MODE SYNTH: Arcane Crystal Synth Alchemist (36 x 28)
+        //----------------------------------------------------------------------
+        inline constexpr std::array<PixelPaletteEntry, 21> kSynthWizardPalette {{
+            { 'k', 0xff0d0818 }, // crisp dark outline
+            { 'p', 0xff45258a }, // royal indigo hat & robe
+            { 'P', 0xff8157eb }, // bright violet highlight
+            { 'm', 0xff251152 }, // deep robe shadow
+            { 'y', 0xfff5b82e }, // gold trim & runes
+            { 'Y', 0xfffff48f }, // starlight gold gleam
+            { 'w', 0xfff6f9ff }, // beard white / crystal core
+            { 'W', 0xffc6d1f0 }, // beard silver mid
+            { 'a', 0xff8290ba }, // beard cool shadow
+            { 'c', 0xff45f2ff }, // arcane cyan orb / eyes / synth wave
+            { 'C', 0xffc7ffff }, // brilliant ice-cyan highlight
+            { 'q', 0xff2574a8 }, // crystal pedestal deep blue
+            { 'Q', 0xff5ac7f2 }, // crystal pedestal mid sheen
+            { 'n', 0xff161028 }, // shadowed face under brim
+            { 'v', 0xffc24dff }, // cosmic magenta-violet aura
+            { 'V', 0xfff2b0ff }, // bright orchid spark
+            { 'g', 0xff52f29c }, // emerald rune accent
+            { 's', 0xff1c1438 }, // altar / synth deck dark stone
+            { 'S', 0xff3b2c6b }, // altar stone highlight
+            { 'o', 0xffff9f45 }, // warm amber note rune
+            { 'u', 0xffb297e6 }, // astral mist
+        }};
+
+        // Frame 0: Weaving left harmonic wave around hovering crystal orb
+        inline constexpr std::array<const char*, 28> kSynthWizardFrame0 {{
+            "............kkk.....................",
+            "...........kPPpk..........Y.........",
+            "..........kPPPppk........cCc........",
+            ".........kPPYPPppk........c.........",
+            ".........kPPYPPppk..................",
+            "........kPPPPPppppk.................",
+            "........kPpppppPPpk......V..........",
+            ".......kPppppppppppk....vVv.........",
+            ".......kyyyyyyyyyyyk.....v..........",
+            "....kkkkppyyyyyppkkkk...............",
+            "...kPPPPppppppppppPPPk....kkk.......",
+            "...kkkkknnnnnnnnnkkkkk...kcCCk......",
+            ".......knncknnckn.......kcCwwCk.....",
+            ".......knnCknnCkn......kcCwwwwCk....",
+            "......kWwwWWwwwWwwk....kcCcCCcCk....",
+            ".....kPwWWWWWWWWwwPk...kqcCccCqk....",
+            "....kPPpwWwwWWwwWwpPk...kqqccqk.....",
+            "...kPPpWwwWWWWwwWpPPPk...kkkkk......",
+            "..kPPpppaWwwwwWapppPPk...kYYk.......",
+            "..kPpppppaWwwWappppppkk..kSsk.......",
+            ".kPpppppPpaWWappPpppppPkkSSSSk......",
+            ".kPppppPPppaappPPpppppPPkSssSk......",
+            ".kPpppmPPppppppPPmpppppkSsccSSk.....",
+            ".kPppmmppppppppppmmpppkSscvvcsSk....",
+            ".kmmmmmyyyyyyyyyymmmmmkSssssssSk....",
+            ".kkkkkkkkkkkkkkkkkkkkkkSSSSSSSSk....",
+            "..kY......kc....Y....ckkkkkkkkk.....",
+            "...................................."
+        }};
+
+        // Frame 1: Orb flares bright, both hands channeling rising cosmic notes
+        inline constexpr std::array<const char*, 28> kSynthWizardFrame1 {{
+            "...........kkk...........V..........",
+            "..........kPPpk.........vVv....Y....",
+            ".........kPPPppk.........v....cCc...",
+            ".........kPwYPPpk..............c....",
+            "........kPPYPPpppk..................",
+            "........kPPPPPppppk.....Y...........",
+            ".......kPppppppPPpk....yYy..........",
+            ".......kPppppppppppk....y...........",
+            ".......kyyyyyyyyyyyk.....kkk........",
+            "....kkkkppyyyyyppkkkk...kVCVk.......",
+            "...kPPPPppppppppppPPPk.kVCwwCk......",
+            "...kkkkknnnnnnnnnkkkkkkVCwwwwCk.....",
+            ".......knnCknnCkn.....kvcCwwCvk.....",
+            ".......knncknnckn......kvccccvk.....",
+            "......kWwwWWwwwWwwk.....kqvvqk......",
+            ".....kPwWWWWWWWWwwPk.....kkkk.......",
+            "....kPPpwWwwWWwwWwpPk..kPPkkPPk.....",
+            "...kPPpWwwWWWWwwWpPPk.kPPkYYkPPk....",
+            "..kPPpppaWwwwwWapppPPkkPkSssSkPk....",
+            "..kPpppppaWwwWappppppkk.kSSSSk......",
+            ".kPpppppPpaWWappPppppk..kSssSk......",
+            ".kPppppPPppaappPPppppk.kSsgccSk.....",
+            ".kPpppmPPppppppPPmpppk.kSsccgSk.....",
+            ".kPppmmppppppppppmmppk.kSssssSk.....",
+            ".kmmmmmyyyyyyyyyymmmmk.kSSSSSSk.....",
+            ".kkkkkkkkkkkkkkkkkkkkk..kkkkkk......",
+            "...kc....Y....w....ck.....kY........",
+            "...................................."
+        }};
+
+        // Frame 2: Conducting swirling constellation wave across the synth altar
+        inline constexpr std::array<const char*, 28> kSynthWizardFrame2 {{
+            "............kkk......Y........V.....",
+            "...........kPPpk....yYy......vVv....",
+            "..........kPPPppk....y...cCc..v.....",
+            ".........kPPYPPppk........c.........",
+            ".........kPPYPPppk..................",
+            "........kPPPPPppppk..........Y......",
+            "........kPpppppPPpk.........cCc.....",
+            ".......kPppppppppppk.........c......",
+            ".......kyyyyyyyyyyyk................",
+            "....kkkkppyyyyyppkkkk....kkk........",
+            "...kPPPPppppppppppPPPk..kcCCk.......",
+            "...kkkkknnnnnnnnnkkkkk.kcCwwCk......",
+            ".......knnYknnYkn.....kcCwwwwCk.....",
+            ".......knnCknnCkn.....kcCcVVcCk.....",
+            "......kWwwWWwwwWwwk....kqcVVcqk.....",
+            ".....kPwWWWWWWWWwwPk....kqqqqk......",
+            "....kPPpwWwwWWwwWwpPk....kkkk.......",
+            "....kPPpWwwWWWWwwWpPPk...kYYk.......",
+            "...kPPpppaWwwwwWapppPPk.kSSSSk......",
+            "...kPpppppaWwwWappppppkkSssssSk.....",
+            "..kPpppppPpaWWappPppppPkSscvcsSk....",
+            "..kPppppPPppaappPPpppppKSscvcsSk....",
+            "..kPpppmPPppppppPPmpppkSsgccgsSk....",
+            "..kPppmmppppppppppmmppkSssssssSk....",
+            "..kmmmmmyyyyyyyyyymmmmkSSSSSSSSk....",
+            "..kkkkkkkkkkkkkkkkkkkk.kkkkkkkk.....",
+            ".kY.....kc....Y....ck......kY.......",
+            "...................................."
+        }};
+
+        // Frame 3: FULL ARCANE RESONANCE SURGE — golden-cyan aura burst!
+        inline constexpr std::array<const char*, 28> kSynthWizardFrame3 {{
+            ".............kkk....cCc..Y..vVv.....",
+            "............kPPpk....c..yYy..v......",
+            "...........kPPPppk.......y....Y.....",
+            "..........kPwYPPppk..........cCc....",
+            ".........kPPYPPpppkk..........c.....",
+            "........kPPPPPppppk....V............",
+            "........kPpppppPPpk...vVv...........",
+            ".......kPppppppppppk...v.kkk........",
+            ".......kyyyyyyyyyyyk....kYCYk.......",
+            "....kkkkppyyyyyppkkkk..kYCwwCYk.....",
+            "...kPPPPppppppppppPPPk.kCCwwCCk.....",
+            "...kkkkknnnnnnnnnkkkkkkcCwwwwCck....",
+            ".......knnCknnCkn.....kvcCCCCcvk....",
+            ".......knnYknnYkn......kqcVVcqk.....",
+            "......kWwwWWwwwWwwk.....kqqqqk......",
+            ".....kPwWWWWWWWWwwPk.....kkkk.......",
+            "....kPPpwWwwWWwwWwpPk...kYssYk......",
+            "...kPPpWwwWWWWwwWpPPk..kSSSSSSk.....",
+            "..kPPpppaWwwwwWapppPPkkSscggcsSk....",
+            "..kPpppppaWwwWappppppkkSscvvcsSk....",
+            ".kPpppppPpaWWappPppppk.kSscccsSk....",
+            ".kPppppPPppaappPPppppk.kSssssssSk...",
+            ".kPpppmPPppppppPPmpppk.kSSSSSSSSk...",
+            ".kPppmmppppppppppmmppk..kkkkkkkk....",
+            ".kmmmmmyyyyyyyyyymmmmk..............",
+            ".kkkkkkkkkkkkkkkkkkkkk...kY..kC.....",
+            "..kY...kC....Y....Ck................",
+            "...................................."
+        }};
+
+        inline void paintGlintingBorder(juce::Graphics& g,
+                                        Area rect,
+                                        float cornerRadius,
+                                        bool wizard,
+                                        juce::Colour accent,
+                                        juce::Colour secondary,
+                                        double clock,
+                                        float intensity,
+                                        float kickPulse = 0.0f,
+                                        float strokeWidth = 2.0f,
+                                        float phaseSeed = 0.0f);
+
+        /** Paints the Synth-Panel Goblin Tinkerer or Arcane Synth Wizard in a lush mini diorama,
+            reacting live to synth parameters (brightness, bite/dirt, motion/wobble, space/reverb) & audio! */
+        inline void paintSynthMascotScene(juce::Graphics& g,
+                                          Area box,
+                                          bool wizard,
+                                          const AudioReactor& audio,
+                                          bool playing,
+                                          juce::Colour accent,
+                                          float brightness,
+                                          float bite,
+                                          float motion,
+                                          float space,
+                                          float intensity = 1.0f)
+        {
+            const float t = (float) audio.clock;
+            const float pulse = audio.kickPulse;
+            const float energy = juce::jmax(audio.energy, motion * 0.45f);
+
+            // Frame selection responds to playback, audio kicks, and synth excitement (bite/motion)
+            int frame = 0;
+            if (wizard)
+            {
+                const double speed = (playing ? 2.5 : 1.35) + (double) motion * 2.2 + (double) bite * 1.1;
+                frame = ((int) std::floor(audio.clock * speed)) & 3;
+                if (pulse > 0.62f && playing) frame = 3;
+            }
+            else
+            {
+                if ((pulse > 0.54f && playing) || bite > 0.82f)
+                    frame = 3;
+                else
+                {
+                    const double speed = (playing ? 4.8 : 2.4) + (double) motion * 3.0 + (double) audio.bass * 2.5;
+                    frame = ((int) std::floor(audio.clock * speed)) & 3;
+                }
+            }
+
+            // Crisp retro pixel-diorama stage backdrop
+            const juce::Colour bgTop = wizard ? juce::Colour(0xff140c29) : juce::Colour(0xff0d1911);
+            const juce::Colour bgBot = wizard ? juce::Colour(0xff241347) : juce::Colour(0xff1a2b17);
+            g.setGradientFill(juce::ColourGradient(bgTop, box.getX(), box.getY(), bgBot, box.getX(), box.getBottom(), false));
+            g.fillRoundedRectangle(box, 12.0f);
+
+            {
+                juce::Graphics::ScopedSaveState save(g);
+                juce::Path clip;
+                clip.addRoundedRectangle(box, 12.0f);
+                g.reduceClipRegion(clip);
+
+                const float px = juce::jmax(1.5f, std::floor(juce::jmin((box.getWidth() - 8.0f) / 36.0f,
+                                                                         (box.getHeight() - 6.0f) / 28.0f) * 2.0f) * 0.5f);
+                const float sw = 36.0f * px, sh = 28.0f * px;
+                const float ox = std::floor(box.getCentreX() - sw * 0.5f);
+                const float oy = std::floor(box.getBottom() - sh - 2.0f);
+
+                // Ambient glowing energy halo driven by Brightness & audio energy
+                if (intensity > 0.01f)
+                {
+                    const juce::Colour glowCol = wizard
+                        ? juce::Colour(0xff52f2ff).interpolatedWith(juce::Colour(0xffb56bff), 0.45f + 0.35f * bite)
+                        : juce::Colour(0xff7dff38).interpolatedWith(juce::Colour(0xffffd847), 0.25f + 0.55f * bite);
+                    const float glowR = juce::jmax(sw, sh) * (0.45f + 0.28f * brightness + 0.12f * pulse);
+                    const float glowAlpha = juce::jmin(0.42f, (0.12f + 0.18f * brightness + 0.12f * energy) * intensity);
+                    g.setGradientFill(juce::ColourGradient(glowCol.withAlpha(glowAlpha),
+                                                           box.getCentreX() + (wizard ? sw * 0.16f : 0.0f),
+                                                           box.getCentreY(),
+                                                           glowCol.withAlpha(0.0f),
+                                                           box.getCentreX() + glowR, box.getCentreY(), true));
+                    g.fillEllipse(box.getCentreX() - glowR, box.getCentreY() - glowR * 0.8f, glowR * 2.0f, glowR * 1.6f);
+                }
+
+                // Subtle starry sky (Wizard) or swamp laboratory grid (Goblin)
+                if (wizard)
+                {
+                    for (int i = 0; i < 12; ++i)
+                    {
+                        const float sx = box.getX() + 6.0f + std::fmod((float) i * 31.7f, box.getWidth() - 12.0f);
+                        const float sy = box.getY() + 5.0f + std::fmod((float) i * 17.3f, box.getHeight() * 0.55f);
+                        const float tw = 0.4f + 0.6f * std::sin(t * (2.2f + (float) (i % 4) * 0.6f) + (float) i);
+                        g.setColour((i % 2 == 0 ? juce::Colour(0xfffff29c) : juce::Colour(0xff5cf5ff))
+                                        .withAlpha(tw * (0.35f + 0.45f * brightness)));
+                        g.fillRect(std::floor(sx), std::floor(sy), 2.0f, 2.0f);
+                    }
+                    // Expanding cosmic space rings behind the orb when Echo/Reverb > 0
+                    if (space > 0.05f && intensity > 0.01f)
+                    {
+                        const float orbX = ox + 26.5f * px, orbY = oy + 12.5f * px;
+                        for (int r = 0; r < 2; ++r)
+                        {
+                            const float cyc = std::fmod(t * (0.55f + 0.4f * motion) + (float) r * 0.5f, 1.0f);
+                            const float rad = (4.0f + cyc * 14.0f) * px;
+                            const float fade = (1.0f - cyc) * space * 0.65f * juce::jmin(1.1f, intensity);
+                            g.setColour(juce::Colour(0xff72f5ff).withAlpha(fade));
+                            g.drawEllipse(orbX - rad, orbY - rad, rad * 2.0f, rad * 2.0f, 1.2f);
+                        }
+                    }
+                }
+                else
+                {
+                    // Subtle green lab oscilloscope gridlines
+                    g.setColour(juce::Colour(0xff59ff38).withAlpha(0.08f));
+                    for (float gx = box.getX() + 12.0f; gx < box.getRight(); gx += 16.0f)
+                        g.fillRect(gx, box.getY(), 1.0f, box.getHeight());
+                    for (float gy = box.getY() + 12.0f; gy < box.getBottom(); gy += 16.0f)
+                        g.fillRect(box.getX(), gy, box.getWidth(), 1.0f);
+                }
+
+                // Pixel-snapped groove bounce
+                const float bounceY = wizard
+                    ? std::round(std::sin(t * (2.4f + motion * 2.5f)) * 0.5f) * px * 0.5f
+                    : ((frame == 1 || frame == 3) ? -px * 0.5f : 0.0f);
+
+                if (wizard)
+                {
+                    const auto& spr = frame == 0 ? kSynthWizardFrame0
+                                    : frame == 1 ? kSynthWizardFrame1
+                                    : frame == 2 ? kSynthWizardFrame2
+                                                 : kSynthWizardFrame3;
+                    drawPixelSprite(g, spr, kSynthWizardPalette, ox, oy + bounceY, px);
+
+                    if (intensity > 0.01f)
+                    {
+                        // Floating arcane rune sparks & drifting musical starlight
+                        const int sparks = 2 + (int) std::round((brightness + space) * 2.0f);
+                        for (int i = 0; i < sparks; ++i)
+                        {
+                            const float cyc = std::fmod(t * (0.48f + 0.35f * motion) + (float) i * 0.27f, 1.0f);
+                            const float sx = ox + (21.0f + (float) ((i * 5) % 13) + std::sin(cyc * 5.0f + (float) i) * 2.0f) * px;
+                            const float sy = oy + (13.0f - cyc * 11.0f) * px;
+                            const float fade = std::sin(cyc * juce::MathConstants<float>::pi);
+                            const auto col = (i % 2 == 0 ? juce::Colour(0xfffff28a) : juce::Colour(0xff5cf5ff))
+                                                 .withAlpha(fade * (0.65f + 0.3f * brightness));
+                            drawPixelSpark(g, sx, sy, px * (0.7f + 0.45f * brightness), col);
+                        }
+                    }
+                }
+                else
+                {
+                    const auto& spr = frame == 0 ? kSynthGoblinFrame0
+                                    : frame == 1 ? kSynthGoblinFrame1
+                                    : frame == 2 ? kSynthGoblinFrame2
+                                                 : kSynthGoblinFrame3;
+                    drawPixelSprite(g, spr, kSynthGoblinPalette, ox, oy + bounceY, px);
+
+                    if (intensity > 0.01f)
+                    {
+                        // Crackling electric Tesla sparks between the twin antennae when Bite/Dirt or audio pulses!
+                        const float sparkLevel = juce::jmax(bite, pulse * 0.85f);
+                        if (sparkLevel > 0.18f)
+                        {
+                            const float leftX = ox + 4.0f * px, rightX = ox + 32.0f * px;
+                            const float tipY = oy + 3.0f * px;
+                            if (frame == 0 || frame == 3)
+                                drawPixelSpark(g, leftX, tipY, px * (0.85f + 0.65f * sparkLevel),
+                                               juce::Colour(0xfffff059).withAlpha(0.92f));
+                            if (frame == 2 || frame == 3)
+                                drawPixelSpark(g, rightX, tipY, px * (0.85f + 0.65f * sparkLevel),
+                                               juce::Colour(0xffb4ff38).withAlpha(0.92f));
+                            // Jagged lightning arc across top when overdrive/bite is hot!
+                            if (sparkLevel > 0.55f)
+                            {
+                                juce::Path bolt;
+                                bolt.startNewSubPath(leftX, tipY);
+                                for (int s = 1; s < 6; ++s)
+                                {
+                                    const float u = (float) s / 6.0f;
+                                    const float jx = leftX + (rightX - leftX) * u;
+                                    const float jy = tipY + std::sin(t * 28.0f + (float) s * 2.7f) * px * 2.2f;
+                                    bolt.lineTo(jx, jy);
+                                }
+                                bolt.lineTo(rightX, tipY);
+                                g.setColour(juce::Colour(0xffc8ff4a).withAlpha(juce::jmin(0.85f, (sparkLevel - 0.45f) * 1.6f)));
+                                g.strokePath(bolt, juce::PathStrokeType(1.4f));
+                            }
+                        }
+                        // Rising toxic green synth steam puffs when Echo/Reverb/Motion is active
+                        for (int i = 0; i < 3; ++i)
+                        {
+                            const float cyc = std::fmod(t * (0.55f + 0.35f * motion) + (float) i * 0.33f, 1.0f);
+                            const float fade = std::sin(cyc * juce::MathConstants<float>::pi);
+                            const float gx = 9.0f + (float) i * 8.5f + std::sin(cyc * 4.0f + (float) i) * 1.4f;
+                            const float gy = 16.0f - cyc * 11.0f;
+                            drawPixel(g, ox, oy, px, gx, gy,
+                                      (i == 1 ? accent : juce::Colour(0xff9eff3b)).withAlpha(fade * (0.45f + 0.35f * space)));
+                        }
+                    }
+                }
+            }
+
+            // Crisp glowing border + corner mode tag
+            const juce::Colour modeCol = wizard ? juce::Colour(0xff9f78ff) : juce::Colour(0xff7cff3b);
+            const juce::Colour modeSec = wizard ? juce::Colour(0xff52f2ff) : juce::Colour(0xffffd847);
+            paintGlintingBorder(g, box, 12.0f, wizard, modeCol, modeSec,
+                                audio.clock, juce::jmax(0.75f, intensity), pulse, 1.7f, wizard ? 0.29f : 0.73f);
+
+            // Subtle compact corner pill showing current mode (click swaps mode!)
+            const Area tag { box.getX() + 5.0f, box.getY() + 4.0f, 46.0f, 14.0f };
+            g.setColour(juce::Colour(0xd8100a1c));
+            g.fillRoundedRectangle(tag, 4.5f);
+            g.setColour(modeCol);
+            g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+            g.drawFittedText(wizard ? "WIZARD" : "GOBLIN", tag.toNearestInt(), juce::Justification::centred, 1);
+        }
+
         /** Paints the compact 16x16 pixel Goblin or Bong Wizard mini portrait (header badge / menu glyph). */
         inline void paintMascotMini(juce::Graphics& g,
                                     Area box,
@@ -656,9 +1183,9 @@ namespace Kush
                                         juce::Colour secondary,
                                         double clock,
                                         float intensity,
-                                        float kickPulse = 0.0f,
-                                        float strokeWidth = 2.0f,
-                                        float phaseSeed = 0.0f)
+                                        float kickPulse,
+                                        float strokeWidth,
+                                        float phaseSeed)
         {
             if (intensity <= 0.01f) return;
             const float gain = juce::jmin(1.35f, intensity);
@@ -944,7 +1471,7 @@ namespace Kush
                     paintMascotScene(g, spriteArea, isWiz, audio, selected && playing, kLeaf,
                                      selected ? juce::jmax(0.85f, intensity) : 0.35f, 3.0f);
 
-                    const Area pill = tile.withTrimmedLeft(144.0f).reduced(10.0f, 0.0f).withSizeKeepingCentre(134.0f, 36.0f);
+                    const Area pill = tile.withTrimmedLeft(144.0f).reduced(10.0f, 0.0f).withSizeKeepingCentre(134.0f, 34.0f).translated(0.0f, -10.0f);
                     g.setColour(selected ? modeAccent : modeAccent.withAlpha(0.28f));
                     g.fillRoundedRectangle(pill, 10.0f);
                     if (selected)
@@ -952,6 +1479,11 @@ namespace Kush
                     g.setColour(selected ? juce::Colour(0xff110b1c) : juce::Colour(0xffeae4f7));
                     g.setFont(juce::Font(juce::FontOptions(19.0f, juce::Font::bold)));
                     g.drawFittedText(isWiz ? "WIZARD" : "GOBLIN", pill.toNearestInt(), juce::Justification::centred, 1);
+
+                    const Area sub { pill.getX() - 8.0f, pill.getBottom() + 7.0f, pill.getWidth() + 16.0f, 20.0f };
+                    g.setColour(selected ? juce::Colour(0xffeae4f7) : juce::Colour(0xffa99fc4));
+                    g.setFont(juce::Font(juce::FontOptions(13.5f, juce::Font::plain)));
+                    g.drawFittedText(isWiz ? "Deep pro studio" : "Couch fun & easy", sub.toNearestInt(), juce::Justification::centred, 1);
 
                     if (!selected)
                         g.endTransparencyLayer();
@@ -1008,6 +1540,104 @@ namespace Kush
 
             paintButtonSlime(g, box, wizard, modeAccent, audio.clock, intensity, audio.kickPulse, showLabel ? 9.5f : 7.0f, showLabel ? 3 : 2);
             paintGlintingBorder(g, box, 10.0f, wizard, modeAccent, modeSecond, audio.clock, intensity, audio.kickPulse, 1.5f, 0.61f);
+        }
+
+        //----------------------------------------------------------------------
+        // GAMIFIED INTERACTIVE ONBOARDING BANNER ("GOBLIN QUEST")
+        //----------------------------------------------------------------------
+        inline void paintGoblinQuestBanner(juce::Graphics& g,
+                                           Area bar,
+                                           int step,
+                                           int totalSteps,
+                                           bool finished,
+                                           const juce::String& title,
+                                           const juce::String& prompt,
+                                           float stepFlash,
+                                           const AudioReactor& audio,
+                                           bool playing,
+                                           juce::Colour kBack,
+                                           juce::Colour kPanel,
+                                           juce::Colour kText,
+                                           juce::Colour kLeaf,
+                                           float intensity,
+                                           Area& outSkipBounds)
+        {
+            const juce::Colour goblinLime(0xff7cff3b);
+            const juce::Colour goblinGold(0xffffdf59);
+            const juce::Colour bg = finished ? juce::Colour(0xff1a2b17) : juce::Colour(0xff121c15);
+
+            // Soft celebration glow behind banner
+            if (intensity > 0.01f)
+            {
+                const float glowA = juce::jmin(0.45f, (0.16f + 0.25f * stepFlash) * intensity);
+                g.setColour((finished ? goblinGold : goblinLime).withAlpha(glowA));
+                g.fillRoundedRectangle(bar.expanded(4.0f, 3.0f), 17.0f);
+            }
+            g.setColour(bg.withAlpha(0.95f));
+            g.fillRoundedRectangle(bar, 14.0f);
+
+            // Left: Animated pixel Goblin Coach!
+            const Area coachBox { bar.getX() + 10.0f, bar.getY() + 6.0f, 54.0f, bar.getHeight() - 12.0f };
+            paintMascotMini(g, coachBox, false, audio, playing || stepFlash > 0.1f);
+
+            // Right: Big obvious Skip / Done pill
+            outSkipBounds = { bar.getRight() - 96.0f, bar.getCentreY() - 17.0f, 84.0f, 34.0f };
+            g.setColour(finished ? goblinGold : kPanel.brighter(0.18f));
+            g.fillRoundedRectangle(outSkipBounds, 9.0f);
+            g.setColour(finished ? juce::Colour(0xff110b1c) : kText.withAlpha(0.88f));
+            g.setFont(juce::Font(juce::FontOptions(15.5f, juce::Font::bold)));
+            g.drawFittedText(finished ? "Nice!" : "Skip", outSkipBounds.toNearestInt(), juce::Justification::centred, 1);
+
+            // Middle: Quest Badge + 6 Star Progress Gems + Prompt
+            const Area mid { bar.getX() + 72.0f, bar.getY() + 6.0f, outSkipBounds.getX() - (bar.getX() + 84.0f), bar.getHeight() - 12.0f };
+            const Area topRow = mid.withHeight(24.0f);
+
+            const Area tag = topRow.withWidth(finished ? 185.0f : 124.0f);
+            g.setColour((finished ? goblinGold : goblinLime).withAlpha(0.22f));
+            g.fillRoundedRectangle(tag, 6.0f);
+            g.setColour(finished ? goblinGold : goblinLime);
+            g.setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
+            g.drawFittedText(finished ? "COUCH GOBLIN MASTER!" : ("GOBLIN QUEST  " + juce::String(step + 1) + "/" + juce::String(totalSteps)),
+                             tag.toNearestInt(), juce::Justification::centred, 1);
+
+            // 6 Star Progress Gems
+            const float starsX = tag.getRight() + 10.0f;
+            for (int i = 0; i < totalSteps; ++i)
+            {
+                const bool done = finished || i < step;
+                const bool current = !finished && i == step;
+                const float sx = starsX + (float) i * 18.0f + 7.0f;
+                const float sy = topRow.getCentreY();
+                if (done)
+                    drawPixelSpark(g, sx, sy, 6.0f, goblinGold);
+                else if (current)
+                {
+                    const float pulse = 0.7f + 0.3f * std::sin((float) audio.clock * 6.0f);
+                    drawPixelSpark(g, sx, sy, 5.2f * pulse, goblinLime);
+                }
+                else
+                {
+                    g.setColour(kText.withAlpha(0.22f));
+                    g.fillEllipse(sx - 3.0f, sy - 3.0f, 6.0f, 6.0f);
+                }
+            }
+
+            const float titleX = starsX + (float) totalSteps * 18.0f + 10.0f;
+            g.setColour(kText);
+            g.setFont(juce::Font(juce::FontOptions(17.5f, juce::Font::bold)));
+            g.drawFittedText(finished ? "You unlocked the whole groovebox!" : title,
+                             Area(titleX, topRow.getY(), juce::jmax(60.0f, topRow.getRight() - titleX), topRow.getHeight()).toNearestInt(),
+                             juce::Justification::centredLeft, 1, 0.85f);
+
+            const Area botRow = mid.withTrimmedTop(25.0f);
+            g.setColour(kText.withAlpha(0.88f));
+            g.setFont(juce::Font(juce::FontOptions(16.0f, juce::Font::plain)));
+            g.drawFittedText(finished ? "Replay anytime in Back -> Options -> Intro quest, or open the Online manual!" : prompt,
+                             botRow.toNearestInt(), juce::Justification::centredLeft, 1, 0.85f);
+
+            paintGlintingBorder(g, bar, 14.0f, false, finished ? goblinGold : goblinLime, goblinGold,
+                                audio.clock, juce::jmax(0.85f, intensity), audio.kickPulse + stepFlash * 0.5f, 2.0f, 0.21f);
+            juce::ignoreUnused(kBack, kLeaf);
         }
     }
 }

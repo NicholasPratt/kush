@@ -56,6 +56,11 @@ namespace Kush
     enum class Module { Instrument, Drums, Slicer, Looper };
     inline constexpr const char* moduleNames[] { "Instrument", "Drums", "Beat slicer", "Looper" };
 
+    /** Live input & loop sub-modules inside the Looper: clean audio, Hachi guitar/bass pedalboards, or AIRA-inspired vocal strip. */
+    enum class LooperRig { Clean, Guitar, Bass, Vocal };
+    inline constexpr const char* looperRigNames[] { "Clean", "Guitar", "Bass guitar", "Vocal" };
+    inline constexpr int kLooperRigs = (int) std::size(looperRigNames);
+
     struct Loop
     {
         juce::String audioFile;
@@ -110,9 +115,20 @@ namespace Kush
         juce::String sound;    // a name from SoundBank
         bool drums = false;
         std::array<juce::String, 4> savedSounds {};
+        LooperRig looperRig() const
+        {
+            if (sound == "Guitar" || sound.startsWith("Guitar: ")) return LooperRig::Guitar;
+            if (sound == "Bass"   || sound.startsWith("Bass: "))   return LooperRig::Bass;
+            if (sound == "Vocal"  || sound.startsWith("Vocal: "))  return LooperRig::Vocal;
+            return LooperRig::Clean;
+        }
+        juce::String looperPreset() const
+        {
+            return sound.contains(": ") ? sound.fromFirstOccurrenceOf(": ", false, false) : juce::String();
+        }
         Module module() const
         {
-            if (sound == "Looper") return Module::Looper;
+            if (sound == "Looper" || looperRig() != LooperRig::Clean) return Module::Looper;
             if (sound.startsWith("Break ")) return Module::Slicer;
             return drums ? Module::Drums : Module::Instrument;
         }

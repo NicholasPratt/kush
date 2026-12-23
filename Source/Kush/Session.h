@@ -68,7 +68,14 @@ namespace Kush
         bool hugeEnabled() const;
         void toggleHuge();
         void setSound(int track, const Sound&);
-        /** What plays in a track, which is also its name: "Super Saw", "Drum Kit", "Looper"... */
+        /** Looper sub-modules (Clean, Guitar Pedalboard, Bass Pedalboard, AIRA Vocal Strip). */
+        LooperRig looperRig(int track) const { return groove.tracks[(size_t) track].looperRig(); }
+        void setLooperRig(int track, LooperRig rig);
+        static juce::StringArray looperPresets(LooperRig rig);
+        void setLooperPreset(int track, int presetIndex);
+        void stepLooperPreset(int track, int direction);
+        int looperPresetIndex(int track) const;
+        /** What plays in a track, which is also its name: "Super Saw", "Drum Kit", "Guitar", "Vocal"... */
         juce::String instrumentName(int track) const;
         /** One control on the Sound page, 0 to 1. */
         struct Macro
@@ -97,6 +104,29 @@ namespace Kush
         void setVolume(int track, float db);
         void toggleMute(int track);
         void toggleSolo(int track);
+
+        // Mixer bus sends & per-track insert FX slots
+        static constexpr int kReverbSend = 0, kEchoSend = 1;
+        static constexpr int kMixFxSlots = 3;
+        float getSend(int track, int bus) const;
+        void setSend(int track, int bus, float amount);
+        struct MixFxChoice { const char* name; const char* xmlType; const char* hint; };
+        static const std::vector<MixFxChoice>& mixFxChoices();
+        struct MixFxSlot
+        {
+            juce::String name = "Empty";
+            juce::String xmlType;
+            juce::String hint;
+            bool enabled = false;
+            float amount = 0.0f;
+            juce::String valueText;
+        };
+        MixFxSlot getMixFxSlot(int track, int slot) const;
+        void setMixFxSlotType(int track, int slot, const juce::String& xmlType);
+        void cycleMixFxSlot(int track, int slot, int direction);
+        void setMixFxSlotAmount(int track, int slot, float amount);
+        void toggleMixFxSlot(int track, int slot);
+        void clearMixFxSlot(int track, int slot);
 
         // Songs save themselves: a new one gets a name and a folder when it's first changed.
         void newSong();

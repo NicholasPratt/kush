@@ -15,6 +15,7 @@
 #include "KeySampler.h"
 #include "PitchCorrect.h"
 #include "NoiseReduction.h"
+#include "VocoderEffect.h"
 
 namespace
 {
@@ -52,6 +53,7 @@ std::vector<EffectPlugin::Type> EffectPlugin::getTypes()
         type<FilterEffect>("Low, high, band pass or notch, with an LFO"),
         type<PitchEffect>("Shifts pitch and formants"),
         type<PitchCorrectEffect>("Tunes a voice to the notes of a key and scale, gently or hard"),
+        type<VocoderEffect>("Roland AIRA-inspired 12-band vocoder, robot, choir, megaphone and beat scatter"),
         type<AnalogSynth>("Juno-style poly and SH-101-style mono synth", Kind::Instrument),
         type<DrumSampler>("Sixteen pads of samples, Sitala-style", Kind::Instrument),
         type<KeySampler>("Plays one sound up the keyboard: load it or record it", Kind::Instrument),
@@ -84,6 +86,7 @@ void EffectPlugin::registerTypes(te::PluginManager& pm)
     pm.createBuiltInType<FilterEffect>();
     pm.createBuiltInType<PitchEffect>();
     pm.createBuiltInType<PitchCorrectEffect>();
+    pm.createBuiltInType<VocoderEffect>();
     pm.createBuiltInType<ArpeggiatorEffect>();
     pm.createBuiltInType<MidiControlEffect>();
     pm.createBuiltInType<AnalogSynth>();

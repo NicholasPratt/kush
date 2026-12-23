@@ -8,6 +8,8 @@
 #include "../Source/Kush/Couch.h"
 #include "../Source/Audio/DrumSampler.h"
 #include "../Source/Audio/AnalogSynth.h"
+#include "../Source/Audio/Pedalboard.h"
+#include "../Source/Audio/VocoderEffect.h"
 #include "../Source/Audio/HugeMaster.h"
 #include "../Source/Model/AppIdentity.h"
 #define SDL_MAIN_HANDLED
@@ -1647,8 +1649,8 @@ struct VisualsTests : juce::UnitTest
             c.onFlourish = [&](const juce::String& kind) { lastFlourish = kind; };
             const bool initial = c.isAdvanced();
             c.toggleMode();
-            expect(c.isAdvanced() == !initial && c.isWizard() == initial, "toggleMode flips the mode");
-            expectEquals(lastFlourish, juce::String(c.isAdvanced() ? "mode:goblin" : "mode:wizard"), "Goblin is the advanced mode");
+            expect(c.isAdvanced() == !initial && c.isWizard() == !initial && c.isGoblin() == initial, "toggleMode flips Goblin (casual) and Wizard (pro)");
+            expectEquals(lastFlourish, juce::String(c.isWizard() ? "mode:wizard" : "mode:goblin"), "Wizard is the deep pro mode; Goblin is default couch fun");
             c.toggleMode();
             expect(c.isAdvanced() == initial, "toggleMode restores the mode");
 
@@ -1675,6 +1677,184 @@ struct VisualsTests : juce::UnitTest
                     if (goblinImg.getPixelAt(x, y) != wizardImg.getPixelAt(x, y))
                         ++diffPixels;
             expect(diffPixels > 400, "Goblin and Wizard mode showcases render distinct pixel artwork");
+
+            // Verify synth-specific Goblin & Wizard animations render distinct visuals
+            auto renderSynthMascot = [&](bool wizard)
+            {
+                juce::Image img(juce::Image::ARGB, 160, 110, true);
+                juce::Graphics g(img);
+                AudioReactor ar;
+                ar.clock = 1.65;
+                ar.kickPulse = 0.65f;
+                ar.bass = 0.7f;
+                ModeGraphics::paintSynthMascotScene(g, { 4.0f, 4.0f, 152.0f, 102.0f }, wizard, ar, true,
+                                                    juce::Colour(0xff8be78b), 0.75f, 0.6f, 0.5f, 0.4f, 1.0f);
+                return img;
+            };
+            const auto synthGoblin = renderSynthMascot(false);
+            const auto synthWizard = renderSynthMascot(true);
+            int synthDiff = 0;
+            for (int y = 0; y < synthGoblin.getHeight(); y += 2)
+                for (int x = 0; x < synthGoblin.getWidth(); x += 2)
+                    if (synthGoblin.getPixelAt(x, y) != synthWizard.getPixelAt(x, y))
+                        ++synthDiff;
+            expect(synthDiff > 300, "Synth Goblin and Synth Wizard render distinct animated dioramas");
+        }
+
+        beginTest("Mixer sends and insert FX slots work with Xbox controller navigation");
+        {
+            Session ms;
+            Couch mc(ms);
+            const auto tap = [&](Button b) { mc.button(b, true); mc.button(b, false); };
+            while (mc.page() != Couch::Page::Mix) tap(Button::RT);
+            expect(!mc.isMixRackOpen());
+            // Move to track 2 (Bass) and tap A to open Sends & FX Rack
+            tap(Button::Right);
+            tap(Button::Right);
+            expectEquals(mc.track(), 2);
+            tap(Button::A);
+            expect(mc.isMixRackOpen(), "Tapping A opens the Sends & FX Rack");
+            expectEquals(mc.mixRackCursor(), 0);
+
+            // Adjust Reverb send with Right D-pad
+            const float revBefore = ms.getSend(2, Session::kReverbSend);
+            tap(Button::Right);
+            tap(Button::Right);
+            expect(ms.getSend(2, Session::kReverbSend) > revBefore + 0.08f, "Right increases Reverb send");
+
+            // Move to Echo send and adjust
+            tap(Button::Down);
+            expectEquals(mc.mixRackCursor(), 1);
+            const float echBefore = ms.getSend(2, Session::kEchoSend);
+            tap(Button::Right);
+            expect(ms.getSend(2, Session::kEchoSend) > echBefore + 0.04f, "Right increases Echo send");
+
+            // Move to FX Slot 2 (row 3) and add an effect with A, tweak with Right, bypass with X, clear with Y
+            tap(Button::Down);
+            tap(Button::Down);
+            expectEquals(mc.mixRackCursor(), 3);
+            expect(ms.getMixFxSlot(2, 1).xmlType.isEmpty(), "Slot 2 starts empty");
+            tap(Button::A);
+            const auto added = ms.getMixFxSlot(2, 1);
+            expect(added.xmlType.isNotEmpty() && added.enabled, "A loads an effect into empty FX slot");
+            const float amtBefore = added.amount;
+            tap(Button::Right);
+            expect(ms.getMixFxSlot(2, 1).amount > amtBefore + 0.03f, "Right increases FX slot wetness");
+            tap(Button::X);
+            expect(!ms.getMixFxSlot(2, 1).enabled, "X bypasses FX slot");
+            tap(Button::X);
+            expect(ms.getMixFxSlot(2, 1).enabled, "X re-enables FX slot");
+            tap(Button::Y);
+            expect(ms.getMixFxSlot(2, 1).xmlType.isEmpty(), "Y clears FX slot");
+
+            // B closes the rack back to the 8-track Mixer
+            tap(Button::B);
+            expect(!mc.isMixRackOpen(), "B closes Sends & FX Rack");
+        }
+
+        beginTest("Guitar, Bass, and AIRA Vocal looper sub-modules and VocoderEffect DSP work cleanly");
+        {
+            Session rs;
+            // Guitar Pedalboard sub-module inside Looper
+            rs.setLooperRig(7, LooperRig::Guitar);
+            expect(rs.getGroove().tracks[7].module() == Module::Looper, "Guitar is a Looper sub-module");
+            expect(rs.looperRig(7) == LooperRig::Guitar);
+            expect(Pedalboard::kind(rs.getEngine(), 7) == Pedalboard::Kind::Guitar, "Hachi guitar pedalboard configured");
+            expectEquals(rs.instrumentName(7), juce::String("Guitar"));
+            rs.stepLooperPreset(7, 1);
+            expectEquals(rs.looperPresetIndex(7), 1);
+            const auto gMacros = rs.getMacros(7, 0, false);
+            expect(gMacros.size() >= 7, "Guitar Sound page exposes Pedalboard controls");
+
+            // Bass Pedalboard sub-module
+            rs.setLooperRig(7, LooperRig::Bass);
+            expect(Pedalboard::kind(rs.getEngine(), 7) == Pedalboard::Kind::Bass, "Hachi bass pedalboard configured");
+            expectEquals(rs.instrumentName(7), juce::String("Bass"));
+
+            // AIRA Vocal Strip sub-module + key-lock sync + Mixer FX slot isolation
+            rs.setLooperRig(7, LooperRig::Vocal);
+            expect(Pedalboard::kind(rs.getEngine(), 7) == Pedalboard::Kind::None, "Pedalboard cleared when switching to Vocal");
+            expectEquals(rs.instrumentName(7), juce::String("Vocal"));
+            const auto vMacros = rs.getMacros(7, 0, false);
+            auto hasName = [&](const char* n) { return std::any_of(vMacros.begin(), vMacros.end(), [&](auto& m) { return m.name == n; }); };
+            expect(hasName("Auto-Correct") && hasName("AIRA mode") && hasName("AIRA mix") && hasName("Formant"), "Vocal strip exposes Auto-Correct & AIRA controls");
+
+            // Independent Mixer FX slots still work on top of Vocal Strip without colliding!
+            expectEquals(rs.getMixFxSlot(7, 0).name, juce::String("Duck"), "Track 7 keeps its user Duck FX in slot 1");
+            expect(rs.getMixFxSlot(7, 1).xmlType.isEmpty(), "Vocal strip does not occupy user Mixer FX slot 2");
+            rs.setMixFxSlotType(7, 1, "hachiChorus");
+            expectEquals(rs.getMixFxSlot(7, 1).name, juce::String("Chorus"));
+
+            // Verify VocoderEffect DSP across all 6 Roland AIRA modes produces clean, finite stereo output
+            VocoderEffect* voc = nullptr;
+            for (auto* p : rs.getEngine().getAudioTrack(7)->pluginList)
+                if (auto* v = dynamic_cast<VocoderEffect*>(p)) voc = v;
+            expect(voc != nullptr, "Vocal strip includes VocoderEffect");
+            if (voc)
+            {
+                te::PluginInitialisationInfo init { te::TimePosition::fromSeconds(0), 48000.0, 256 };
+                voc->initialise(init);
+                voc->mix->setParameter(1.0f, juce::dontSendNotification);
+                for (int mode = 0; mode <= VocoderEffect::SubBass; ++mode)
+                {
+                    voc->mode->setParameter((float) mode, juce::dontSendNotification);
+                    juce::AudioBuffer<float> buf(2, 256);
+                    for (int ch = 0; ch < 2; ++ch)
+                        for (int i = 0; i < 256; ++i)
+                            buf.setSample(ch, i, 0.4f * std::sin(2.0f * juce::MathConstants<float>::pi * 220.0f * (float) i / 48000.0f));
+                    juce::AudioChannelSet cs = juce::AudioChannelSet::stereo();
+                    te::PluginRenderContext ctx(&buf, cs, 0, 256, nullptr, 0.0, te::TimeRange(), false, false, false, false);
+                    voc->applyToBuffer(ctx);
+                    float peak = 0.0f;
+                    bool finite = true;
+                    for (int ch = 0; ch < 2; ++ch)
+                        for (int i = 0; i < 256; ++i)
+                        {
+                            const float x = buf.getSample(ch, i);
+                            finite &= std::isfinite(x);
+                            peak = juce::jmax(peak, std::abs(x));
+                        }
+                    expect(finite && peak > 0.001f && peak <= 1.2f, "VocoderEffect mode " + juce::String(mode) + " renders finite audio");
+                }
+            }
+        }
+
+        beginTest("Goblin Quest gamified onboarding advances, skips, and replays from Options");
+        {
+            Session qs;
+            Couch qc(qs);
+            const auto tap = [&](Button b) { qc.button(b, true); qc.button(b, false); };
+            qc.startQuest();
+            expect(qc.isQuestVisible() && qc.onboarding().currentStep() == 0);
+            // Step 0: Start playback
+            tap(Button::Start);
+            expectEquals(qc.onboarding().currentStep(), 1);
+            // Step 1: Jam 3 pads
+            while (qc.page() != Couch::Page::Jam) tap(Button::RT);
+            tap(Button::A); tap(Button::B); tap(Button::X);
+            expectEquals(qc.onboarding().currentStep(), 2);
+            // Step 2: Roll in Steps
+            tap(Button::LT);
+            tap(Button::Y);
+            expectEquals(qc.onboarding().currentStep(), 3);
+            // Step 3: Sculpt in Sound
+            tap(Button::RT); tap(Button::RT);
+            tap(Button::Down); tap(Button::Right);
+            expectEquals(qc.onboarding().currentStep(), 4);
+            // Step 4: HUGE in Mix
+            tap(Button::RT);
+            tap(Button::B);
+            expectEquals(qc.onboarding().currentStep(), 5);
+            // Step 5: Launch Scene 2 in Scenes
+            while (qc.page() != Couch::Page::Scenes) tap(Button::LT);
+            tap(Button::Right); tap(Button::A);
+            expect(!qc.onboarding().active && qc.onboarding().finishedBanner, "Completing all 6 steps celebrates mastery");
+            // Skippable & replayable from Options
+            qc.startQuest();
+            expect(qc.isQuestVisible());
+            qc.skipQuest();
+            expect(!qc.isQuestVisible(), "Skip hides Goblin Quest cleanly");
+            qs.stop();
         }
     }
 };

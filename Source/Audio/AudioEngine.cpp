@@ -1469,7 +1469,7 @@ void AudioEngine::getInserts(int track, std::vector<te::Plugin*>& inserts) const
 
     auto* instrument = getInstrument(track);
     for (auto* p : s.track->pluginList)
-        if (!Pedalboard::owns(*p) && p != s.lowCut && p != s.eq && p != s.highCut && p != s.analyser && p != s.volume && p != s.mainGate && p != instrument
+        if (!Pedalboard::owns(*p) && !(bool) p->state["kushVocalStrip"] && p != s.lowCut && p != s.eq && p != s.highCut && p != s.analyser && p != s.volume && p != s.mainGate && p != instrument
             && std::find(s.sends.begin(), s.sends.end(), p) == s.sends.end()
             && dynamic_cast<te::LevelMeterPlugin*>(p) == nullptr && dynamic_cast<MidiOutPlugin*>(p) == nullptr
             && dynamic_cast<te::FreezePointPlugin*>(p) == nullptr)

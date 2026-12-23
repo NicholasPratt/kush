@@ -3,6 +3,7 @@
 #include "../Model/AppIdentity.h"
 #include "CouchView.h"
 #include "ModeGraphics.h"
+#include "SynthVisuals.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "GrooveLibrary.h"
 
@@ -177,6 +178,12 @@ namespace Kush
             {
                 fx.spawnRipple({ kWidth * 0.5f, 360.0f }, juce::Colour(0xff7cff3b), 220.0f, 0.7f);
                 fx.spawnPuff({ kWidth * 0.5f, 360.0f }, juce::Colour(0xff7cff3b), juce::Colour(0xffffd847), 18, 125.0f);
+            }
+            else if (kind == "quest" || kind == "quest:done")
+            {
+                const int count = kind == "quest:done" ? 28 : 14;
+                fx.spawnRipple({ kWidth * 0.5f, 598.0f }, juce::Colour(0xff7cff3b), kind == "quest:done" ? 280.0f : 160.0f, 0.7f);
+                fx.spawnPuff({ kWidth * 0.5f, 598.0f }, juce::Colour(0xff7cff3b), juce::Colour(0xffffdf59), count, 140.0f);
             }
         };
         session.getEngine().onMackieTransport = [this](bool play)
@@ -678,6 +685,19 @@ namespace Kush
                                           couch.isWizard(), kLeaf, juce::Colour(spec.prism),
                                           reactor.clock, intensity, reactor.kickPulse, 1.8f, 0.0f);
 
+        // Gamified Goblin Quest onboarding banner (skippable anytime, never covers footer or Mix Huge bar)
+        if (couch.isQuestVisible() && !couch.isMenuOpen() && !session.capturing() && !couch.browsing)
+        {
+            const auto& q = couch.onboarding();
+            const float bannerY = couch.page() == Couch::Page::Mix && !couch.isMixRackOpen() ? 104.0f : 566.0f;
+            const Area qBar { 116.0f, bannerY, kWidth - 232.0f, 64.0f };
+            Area skipBox;
+            ModeGraphics::paintGoblinQuestBanner(g, qBar, q.currentStep(), GoblinQuest::kSteps, q.finishedBanner,
+                                                 q.info().title, q.info().prompt, (float) q.stepFlash,
+                                                 reactor, session.isPlaying(), kBack, kPanel, kText, kLeaf, intensity, skipBox);
+            targets.push_back({ skipBox, [this](Point, bool) { couch.skipQuest(); } });
+        }
+
         if (const auto message = couch.message(); message.isNotEmpty())
         {
             const float width = juce::jmin(kWidth - 2.0f * kMargin, juce::GlyphArrangement::getStringWidth(font(24, true), message) + 56.0f);
@@ -1130,7 +1150,7 @@ namespace Kush
             }
             g.setColour(muted ? kCell : colourOf(t).brighter(lvl * 0.25f * intensity));
             g.fillRoundedRectangle(pill, 4);
-            Icons::trackRole(g, { row.getX() + 15.0f, row.getY() + 7.0f, 18.0f, 18.0f }, t, muted ? kDim : colourOf(t));
+            Icons::trackRole(g, { row.getX() + 15.0f, row.getY() + 7.0f, 18.0f, 18.0f }, t, muted ? kDim : colourOf(t), session.looperRig(t));
             text(g, session.mixer(t).name, row.withTrimmedLeft(38).withTrimmedBottom(cellH * 0.36f), 22, muted ? kDim : kText, juce::Justification::centredLeft, true);
             if (muted)
                 Icons::muteSpeaker(g, { row.getX() + 18.0f, row.getY() + cellH * 0.56f, 18.0f, 16.0f }, kRecord.withAlpha(0.85f));
@@ -1149,7 +1169,7 @@ namespace Kush
 
         auto top = area.removeFromTop(44);
         paintButton(g, Button::LB, top.getX(), top.getCentreY());
-        Icons::trackRole(g, { top.getX() + 46.0f, top.getCentreY() - 10.0f, 20.0f, 20.0f }, couch.track(), colour);
+        Icons::trackRole(g, { top.getX() + 46.0f, top.getCentreY() - 10.0f, 20.0f, 20.0f }, couch.track(), colour, session.looperRig(couch.track()));
         text(g, session.mixer(couch.track()).name, top.withTrimmedLeft(72).withWidth(106), 27, colour, juce::Justification::centredLeft, true);
         paintButton(g, Button::RB, top.getX() + 180, top.getCentreY());
         text(g, displayName(groove.tracks[(size_t) couch.track()].sound), top.withTrimmedLeft(236).withWidth(222), 20, kDim);
@@ -1363,7 +1383,7 @@ namespace Kush
         const auto colour = colourOf(couch.track());
         auto top = area.removeFromTop(60);
         paintButton(g, Button::LB, top.getX(), top.getCentreY());
-        Icons::trackRole(g, { top.getX() + 46.0f, top.getCentreY() - 10.0f, 20.0f, 20.0f }, couch.track(), colour);
+        Icons::trackRole(g, { top.getX() + 46.0f, top.getCentreY() - 10.0f, 20.0f, 20.0f }, couch.track(), colour, session.looperRig(couch.track()));
         text(g, session.mixer(couch.track()).name, top.withTrimmedLeft(72).withWidth(106), 27, colour, juce::Justification::centredLeft, true);
         paintButton(g, Button::RB, top.getX() + 180, top.getCentreY());
         text(g, displayName(session.getGroove().tracks[(size_t) couch.track()].sound), top.withTrimmedLeft(236).withWidth(330), 20, kDim);
@@ -1488,12 +1508,12 @@ namespace Kush
         ModeGraphics::paintGlintingBorder(g, top, 16.0f, couch.isWizard(), colour, juce::Colour(spec.prism),
                                           reactor.clock, intensity, reactor.kickPulse, 1.7f, 0.42f);
         paintButton(g, Button::LB, top.getX() + 18, top.getCentreY());
-        Icons::trackRole(g, { top.getX() + 60.0f, top.getCentreY() - 10.0f, 19.0f, 19.0f }, track, colour);
+        Icons::trackRole(g, { top.getX() + 60.0f, top.getCentreY() - 10.0f, 19.0f, 19.0f }, track, colour, session.looperRig(track));
         text(g, session.mixer(track).name, top.withTrimmedLeft(84).withWidth(150), 26, colour, juce::Justification::centredLeft, true);
         paintButton(g, Button::RB, top.getX() + 240, top.getCentreY());
         text(g, displayName(groove.tracks[(size_t) track].sound), top.withTrimmedLeft(280).withTrimmedBottom(34).withWidth(420), 28, kText, juce::Justification::centredLeft, true);
         text(g, "Scene " + juce::String(slot + 1) + "   /   " + juce::String(pattern.steps / kStepsPerBar) + (pattern.steps > kStepsPerBar ? " bars" : " bar")
-                + (couch.isAdvanced() ? "   /   Left and right choose the control" : "   /   Goblin Mode chooses the controls"),
+                + (couch.isAdvanced() ? "   /   Left and right choose the control" : "   /   Wizard Mode unlocks custom stick routing"),
              top.withTrimmedLeft(280).withTrimmedTop(46).withWidth(560), 18, kDim);
         const bool rolling = couch.isAutoArmed() && session.isPlaying();
         const auto state = couch.isAutoArmed() ? (rolling ? juce::String("Recording") : juce::String("Armed  /  Start to play")) : juce::String("Y to record");
@@ -1602,89 +1622,207 @@ namespace Kush
         const auto macros = session.getMacros(couch.track(), couch.isDrums() ? couch.cursorPitch() - kFirstDrumNote : 0, couch.isAdvanced());
         const auto& name = session.getGroove().tracks[(size_t) couch.track()].sound;
         const auto* sound = findSound(name);
+        const auto& soundSpec = kThemeSpecs[(size_t) juce::jlimit(0, (int) kThemeSpecs.size() - 1, couch.theme())];
+        const juce::Colour auraCol(soundSpec.aura);
+        const juce::Colour prismCol(soundSpec.prism);
+        const juce::String engineStr = sound != nullptr ? engineOf(*sound) : session.instrumentName(couch.track());
+        const auto snap = SynthVisuals::readSnapshot(macros, engineStr, couch.isDrums());
 
-        auto top = area.removeFromTop(104).reduced(0, 6);
+        //----------------------------------------------------------------------
+        // 1. HERO SYNTH STAGE: Track/Name + Plain-English Guide + Live OLED Scope + Synth Goblin/Wizard!
+        //----------------------------------------------------------------------
+        auto top = area.removeFromTop(112).reduced(0, 4);
         g.setColour(kPanel);
         g.fillRoundedRectangle(top, 16);
-        const auto& soundSpec = kThemeSpecs[(size_t) juce::jlimit(0, (int) kThemeSpecs.size() - 1, couch.theme())];
-        ModeGraphics::paintGlintingBorder(g, top, 16.0f, couch.isWizard(), colour, juce::Colour(soundSpec.prism),
-                                          reactor.clock, intensity, reactor.kickPulse, 1.7f, 0.42f);
-        paintButton(g, Button::LB, top.getX() + 18, top.getCentreY());
-        Icons::trackRole(g, { top.getX() + 60.0f, top.getCentreY() - 10.0f, 19.0f, 19.0f }, couch.track(), colour);
-        text(g, session.mixer(couch.track()).name, top.withTrimmedLeft(84).withWidth(94), 26, colour, juce::Justification::centredLeft, true);
-        paintButton(g, Button::RB, top.getX() + 184, top.getCentreY());
-        text(g, displayName(name), top.withTrimmedLeft(260).withTrimmedBottom(30).withWidth(515), 36, kText, juce::Justification::centredLeft, true);
-        // The sound is chosen in the track header. Clicking the name plays it, or steps through the pads.
-        targets.push_back({ top.withTrimmedLeft(240), [this](Point, bool right)
-        {
-            couch.macroRow = 0;
-            hold(!couch.isDrums() ? Button::A : right ? Button::Left : Button::Right);
-        } });
-        if (couch.isDrums())
-            targets.push_back({ top.withTrimmedLeft(260).withTrimmedTop(54).withWidth(525), [this](Point, bool right)
-            {
-                couch.drumRow = (couch.drumRow + (right ? -1 : 1) + kDrumRows) % kDrumRows;
-                hold(Button::A);
-            } });
-        const auto bank = sound != nullptr ? engineOf(*sound) + "  /  " + sound->category : juce::String();
-        text(g, bank + (couch.isDrums() ? "    /    " + pitchName(couch, couch.cursorPitch()) + "    Left/Right: pad" : juce::String()),
-             top.withTrimmedLeft(260).withTrimmedTop(54).withWidth(525), 19, kDim);
+        ModeGraphics::paintGlintingBorder(g, top, 16.0f, couch.isWizard(), colour, prismCol,
+                                          reactor.clock, intensity, reactor.kickPulse, 1.8f, 0.42f);
 
+        // Far-right: Live Animated Synth Goblin Tinkerer or Arcane Synth Wizard Diorama!
+        const Area mascotStage = top.withLeft(top.getRight() - 150.0f).reduced(8.0f, 7.0f);
+        ModeGraphics::paintSynthMascotScene(g, mascotStage, couch.isWizard(), reactor,
+                                            session.isPlaying() || reactor.energy > 0.04f,
+                                            colour,
+                                            snap.brightness,
+                                            juce::jmax(snap.bite, snap.dirt),
+                                            juce::jmax(snap.depth, snap.pump, snap.duck),
+                                            juce::jmax(snap.echo, snap.reverb),
+                                            juce::jmax(0.75f, intensity));
+        targets.push_back({ mascotStage, [this](Point, bool)
+        {
+            couch.toggleMode();
+            couch.say(couch.isWizard() ? "Wizard Mode   /   Deep pro studio unlocked"
+                                       : "Goblin Mode   /   Couch fun & easy");
+        } });
+
+        // Center-right: Live Sculpted OLED Synth Visualizer (Filter curve + Engine wave + ADSR + 16-step strip)
         const auto& pattern = session.getGroove().scenes[(size_t) session.getScene()].patterns[(size_t) couch.track()];
         const auto pos = session.position();
         const int play = pos.scene == session.getScene() && pos.elapsed >= 0 ? (int) std::fmod(pos.elapsed, pattern.steps) : -1;
         const int first = (play < 0 ? couch.cursorStep() % pattern.steps : play) / 16 * 16;
-        const auto display = top.withLeft(top.getRight() - 380).reduced(14, 10);
-        g.setColour(kBack);
-        g.fillRoundedRectangle(display, 9);
-        for (int i = 0; i < 16; ++i)
+        const Area scopeBox { mascotStage.getX() - 364.0f, top.getY() + 7.0f, 354.0f, top.getHeight() - 14.0f };
+        SynthVisuals::paintSynthScope(g, scopeBox, snap, pattern, play, first, couch.isDrums(), couch.cursorPitch(),
+                                      reactor, kBack, kCell, kText, kDim, kLeaf, colour, intensity);
+
+        // Left: Track switcher, Sound Title, Engine Pill, and Plain-English Digest Caption!
+        const float leftEnd = scopeBox.getX() - 12.0f;
+        paintButton(g, Button::LB, top.getX() + 14.0f, top.getY() + 28.0f, 26.0f);
+        Icons::trackRole(g, { top.getX() + 50.0f, top.getY() + 19.0f, 18.0f, 18.0f }, couch.track(), colour, session.looperRig(couch.track()));
+        text(g, session.mixer(couch.track()).name, { top.getX() + 72.0f, top.getY() + 12.0f, 88.0f, 32.0f }, 22, colour, juce::Justification::centredLeft, true);
+        paintButton(g, Button::RB, top.getX() + 162.0f, top.getY() + 28.0f, 26.0f);
+
+        const auto& trackSettings = session.getGroove().tracks[(size_t) couch.track()];
+        const bool isRig = couch.hasLooperRigControls();
+        const juce::String shownTitle = isRig && trackSettings.looperPreset().isNotEmpty()
+            ? trackSettings.looperPreset()
+            : displayName(name);
+        const Area titleArea { top.getX() + 214.0f, top.getY() + 8.0f, juce::jmax(140.0f, leftEnd - (top.getX() + 318.0f)), 40.0f };
+        text(g, shownTitle, titleArea, isRig ? 25 : 30, kText, juce::Justification::centredLeft, true);
+
+        // Crisp colored Engine / Rig tag pill
+        const Area engPill { leftEnd - 98.0f, top.getY() + 15.0f, 94.0f, 26.0f };
+        g.setColour(colour.withAlpha(0.20f));
+        g.fillRoundedRectangle(engPill, 8.0f);
+        g.setColour(colour.withAlpha(0.65f));
+        g.drawRoundedRectangle(engPill, 8.0f, 1.2f);
+        text(g, engineStr, engPill.reduced(5.0f, 0.0f), 14, colour.interpolatedWith(kText, 0.35f), juce::Justification::centred, true);
+
+        // Plain-English Non-Synthesist Guidance Strip right under the title!
+        const Area guidePill { top.getX() + 14.0f, top.getY() + 56.0f, leftEnd - (top.getX() + 18.0f), 36.0f };
+        g.setColour(kBack.withAlpha(0.72f));
+        g.fillRoundedRectangle(guidePill, 10.0f);
+        if (couch.soundRow() > 0 && couch.soundRow() <= (int) macros.size())
         {
-            const int at = first + i;
-            const float x = display.getX() + 10 + (float) i * 21;
-            g.setColour(kCell);
-            g.fillRoundedRectangle(x, display.getY() + 8, 16, 44, 4);
-            if (intensity > 0.01f && reactor.bands[(size_t) i] > 0.02f)
-            {
-                const float specH = juce::jlimit(2.0f, 42.0f, reactor.bands[(size_t) i] * 42.0f * juce::jmin(1.25f, intensity));
-                g.setColour(kLeaf.withAlpha(0.24f * juce::jmin(1.25f, intensity)));
-                g.fillRoundedRectangle(x, display.getY() + 52.0f - specH, 16.0f, specH, 3.0f);
-            }
-            for (auto& note : pattern.notes)
-            {
-                if (at < note.step || at >= note.step + note.length) continue;
-                if (couch.isDrums() && note.pitch != couch.cursorPitch()) continue;
-                const float height = couch.isDrums() ? (float) note.velocity * .33f : 7.f;
-                const float offset = couch.isDrums() ? 0.f : (float) (note.pitch % 24) * 1.5f;
-                g.setColour(play == at ? kText : colour);
-                g.fillRoundedRectangle(x, display.getY() + 52 - height - offset, 16, height, 3);
-            }
-            g.setColour(play == at ? kLeaf : i % 4 == 0 ? kDim : kCell);
-            g.fillRoundedRectangle(x, display.getY() + 58, 16, 6, 3);
+            const auto& sel = macros[(size_t) couch.soundRow() - 1];
+            const auto meta = SynthVisuals::describeControl(sel.name, sel.step);
+            const auto gCol = SynthVisuals::groupColour(meta.group, colour, kLeaf, auraCol, prismCol);
+            const Area badge = guidePill.withWidth(74.0f).reduced(5.0f, 6.0f);
+            g.setColour(gCol.withAlpha(0.26f));
+            g.fillRoundedRectangle(badge, 6.0f);
+            text(g, meta.shortGroup, badge, 13, gCol.interpolatedWith(kText, 0.3f), juce::Justification::centred, true);
+            text(g, sel.name + ":  " + juce::String(meta.hint),
+                 guidePill.withTrimmedLeft(82.0f).withTrimmedRight(10.0f), 17, kText.withAlpha(0.92f), juce::Justification::centredLeft, false);
         }
+        else if (isRig)
+        {
+            const auto key = session.getGroove().sceneKey(session.getScene());
+            const juce::String keyBadge = juce::String(Scales::rootNames[(size_t) key.root]) + " " + Scales::all[(size_t) key.scale].name;
+            const juce::String rigHint = session.looperRig(couch.track()) == LooperRig::Vocal
+                ? "Key-locked to " + keyBadge + "   /   Left & Right: vocal rig   /   Y: Looper"
+                : "Hachi 6-pedal board   /   Left & Right: 55 rigs   /   Y: Looper";
+            text(g, rigHint, guidePill.reduced(12.0f, 0.0f), 16.5f, kDim.brighter(0.2f), juce::Justification::centredLeft);
+        }
+        else
+        {
+            const auto bank = sound != nullptr ? sound->category : juce::String("Synth");
+            const juce::String line = couch.isDrums()
+                ? bank + "   /   " + pitchName(couch, couch.cursorPitch()) + "   (Left / Right picks drum pad)"
+                : bank + "   /   D-pad Down to shape sound   /   Hold A to listen";
+            text(g, line, guidePill.reduced(12.0f, 0.0f), 17, kDim.brighter(0.15f), juce::Justification::centredLeft);
+        }
+
+        // Click title/header to audition (or step pads on drums / step presets on Guitar/Bass/Vocal rig)
+        targets.push_back({ { top.getX() + 206.0f, top.getY(), scopeBox.getRight() - (top.getX() + 206.0f), top.getHeight() }, [this, isRig](Point, bool right)
+        {
+            couch.macroRow = 0;
+            if (isRig) { session.stepLooperPreset(couch.track(), right ? -1 : 1); return; }
+            hold(!couch.isDrums() ? Button::A : right ? Button::Left : Button::Right);
+        } });
+        if (couch.isDrums())
+            targets.push_back({ guidePill, [this](Point, bool right)
+            {
+                couch.drumRow = (couch.drumRow + (right ? -1 : 1) + kDrumRows) % kDrumRows;
+                hold(Button::A);
+            } });
+
         if (couch.soundRow() == 0)
             drawCursor(g, top, 16, kText, kLeaf, intensity, reactor.kickPulse);
 
-        // Two columns, reading down.
-        area.removeFromTop(12);
-        // Wizard Mode's longer lists get a third column.
+        //----------------------------------------------------------------------
+        // 2. GRAPHICAL SYNTH CONTROL CARDS (Purpose-built visual widget per control!)
+        //----------------------------------------------------------------------
+        area.removeFromTop(6);
         const int columns = macros.size() > 16 ? 3 : 2;
         const int rows = juce::jmax(6, ((int) macros.size() + columns - 1) / columns);
         const float rowH = area.getHeight() / (float) rows, colW = area.getWidth() / (float) columns;
-        const float type = columns == 3 ? 17.f : 22.f, nameW = columns == 3 ? 110.f : 130.f, valueW = columns == 3 ? 84.f : 106.f;
+        const bool compact = (columns == 3);
+
         for (int i = 0; i < (int) macros.size(); ++i)
         {
             const auto& m = macros[(size_t) i];
-            const Area row = Area(area.getX() + (float) (i / rows) * colW, area.getY() + (float) (i % rows) * rowH, colW, rowH).reduced(5, 5);
+            const Area row = Area(area.getX() + (float) (i / rows) * colW,
+                                  area.getY() + (float) (i % rows) * rowH, colW, rowH).reduced(5.0f, compact ? 3.0f : 4.5f);
             const bool here = couch.soundRow() == i + 1;
-            g.setColour(kPanel);
-            g.fillRoundedRectangle(row, 12);
-            text(g, m.name, row.withTrimmedLeft(14).withWidth(nameW), type, here ? kText : kDim, juce::Justification::centredLeft, true);
-            const auto bar = row.withTrimmedLeft(nameW + 22).withTrimmedRight(valueW + 10).withHeight(juce::jmin(16.f, row.getHeight() - 8)).withY(row.getCentreY() - juce::jmin(8.f, row.getHeight() / 2 - 4));
+            const auto meta = SynthVisuals::describeControl(m.name, m.step);
+            const auto gCol = SynthVisuals::groupColour(meta.group, colour, kLeaf, auraCol, prismCol);
+            const float amount = juce::jlimit(0.0f, 1.0f, m.get());
+
+            // Card background with subtle category tint when focused
+            g.setColour(here ? kPanel.interpolatedWith(gCol, 0.16f) : kPanel);
+            g.fillRoundedRectangle(row, compact ? 9.0f : 12.0f);
+
+            // Category left accent bar
+            g.setColour(gCol.withAlpha(here ? 0.95f : 0.45f));
+            g.fillRoundedRectangle(row.getX() + 3.0f, row.getY() + 6.0f, 3.5f, row.getHeight() - 12.0f, 2.0f);
+
+            // Bespoke graphical mini-visualizer (filter slope, resonance peak, highlighted ADSR, wave, echo, reverb...)
+            const float visW = compact ? 42.0f : 62.0f;
+            const Area visBox { row.getX() + 11.0f, row.getY() + (compact ? 4.0f : 6.0f), visW, row.getHeight() - (compact ? 8.0f : 12.0f) };
+            SynthVisuals::paintControlVisual(g, visBox, meta.kind, amount, reactor, gCol, kBack, kCell, kText, here, snap);
+
+            // Interactive graphical slider track + label + value
+            const float valueW = compact ? 74.0f : 92.0f;
+            const Area mid = row.withTrimmedLeft(visW + 19.0f).withTrimmedRight(valueW + 10.0f);
+            Area bar;
+            if (compact)
+            {
+                const float labelW = juce::jmin(104.0f, mid.getWidth() * 0.46f);
+                text(g, m.name, mid.withWidth(labelW), 15.0f, here ? kText : kDim.brighter(0.15f), juce::Justification::centredLeft, true);
+                bar = mid.withTrimmedLeft(labelW + 6.0f).withSizeKeepingCentre(mid.getWidth() - labelW - 6.0f, 12.0f);
+            }
+            else
+            {
+                const Area topLine = mid.withHeight(row.getHeight() * 0.48f).withTrimmedTop(2.0f);
+                text(g, m.name, topLine.withTrimmedRight(56.0f), 19.0f, here ? kText : kText.withAlpha(0.84f), juce::Justification::centredLeft, true);
+                text(g, meta.shortGroup, topLine.withLeft(topLine.getRight() - 54.0f), 11.5f, gCol.withAlpha(here ? 0.95f : 0.65f), juce::Justification::centredRight, true);
+                bar = Area(mid.getX(), row.getY() + row.getHeight() * 0.56f, mid.getWidth(), juce::jmin(16.0f, row.getHeight() * 0.30f));
+            }
+
+            // Smooth tactile graphical slider with glow fill, subtle ticks & bright thumb cap
+            g.setColour(kBack.withAlpha(0.85f));
+            g.fillRoundedRectangle(bar, bar.getHeight() * 0.5f);
+            const float fillW = juce::jmax(amount > 0.005f ? bar.getHeight() * 0.6f : 0.0f, bar.getWidth() * amount);
+            if (fillW > 0.5f)
+            {
+                g.setGradientFill(juce::ColourGradient(gCol.darker(0.15f), bar.getX(), bar.getY(),
+                                                       gCol.interpolatedWith(kLeaf, 0.35f).brighter(here ? 0.18f : 0.0f),
+                                                       bar.getX() + fillW, bar.getY(), false));
+                g.fillRoundedRectangle(bar.withWidth(fillW), bar.getHeight() * 0.5f);
+                if (here && intensity > 0.01f)
+                {
+                    g.setColour(gCol.withAlpha(0.28f));
+                    g.fillRoundedRectangle(bar.withWidth(fillW).expanded(0.0f, 2.5f), bar.getHeight() * 0.5f + 2.0f);
+                }
+            }
+            // Subtle quarter-mark ticks for quick visual reading
+            g.setColour(kText.withAlpha(0.14f));
+            for (int tk = 1; tk <= 3; ++tk)
+                g.fillRect(bar.getX() + bar.getWidth() * (float) tk * 0.25f, bar.getY() + 2.5f, 1.0f, bar.getHeight() - 5.0f);
+            // Bright tactile thumb pill
+            const float thumbX = bar.getX() + juce::jlimit(0.0f, bar.getWidth(), bar.getWidth() * amount);
+            const float thumbR = bar.getHeight() * 0.42f;
+            g.setColour(here ? kText : gCol.interpolatedWith(kText, 0.55f));
+            g.fillEllipse(thumbX - thumbR, bar.getCentreY() - thumbR, thumbR * 2.0f, thumbR * 2.0f);
+
+            // Crisp value readout (with tiny < > D-pad cues when focused!)
+            const Area valArea = row.withTrimmedRight(10.0f).withLeft(row.getRight() - valueW);
+            text(g, m.text(), valArea, compact ? 14.5f : 18.0f, here ? kText : kDim.brighter(0.1f), juce::Justification::centredRight, here);
+
+            // Mouse / pointer interaction: click/drag smoothly anywhere on the bar (and left/right of visBox selects)
             targets.push_back({ row, [this, bar, i](Point point, bool right)
             {
                 couch.macroRow = i + 1;
                 if (right) return hold(Button::B);
-                if (point.x < bar.getX() || point.x > bar.getRight()) return;
+                if (point.x < bar.getX() - 12.0f || point.x > bar.getRight() + 12.0f) return;
                 drag = [this, bar, i, track = couch.track()](Point pos)
                 {
                     if (couch.page() != Couch::Page::Sound || couch.isMenuOpen() || track != couch.track()) return;
@@ -1694,22 +1832,14 @@ namespace Kush
                 };
                 drag(point);
             } });
-            const float amount = juce::jlimit(0.f, 1.f, m.get());
-            const int activeTip = (int) std::floor(amount * 28.0f) - 1;
-            for (int led = 0; led < 28; ++led)
-            {
-                const float width = bar.getWidth() / 28;
-                const float position = (float) led / 28;
-                const bool lit = position < amount;
-                auto ledCol = lit ? colour.interpolatedWith(kLeaf, position) : kCell;
-                if (lit && led == activeTip && intensity > 0.01f)
-                    ledCol = ledCol.brighter(0.28f + 0.25f * reactor.energy);
-                g.setColour(ledCol);
-                g.fillRoundedRectangle(bar.getX() + width * (float) led, bar.getY(), juce::jmax(1.f, width - 2), bar.getHeight(), 2);
-            }
-            text(g, m.text(), row.withTrimmedRight(12).withLeft(row.getRight() - valueW), type - 3, here ? kText : kDim, juce::Justification::centredRight);
+
             if (here)
-                drawCursor(g, row, 12, kText, kLeaf, intensity, reactor.kickPulse);
+            {
+                drawCursor(g, row, compact ? 9.0f : 12.0f, kText, gCol, intensity, reactor.kickPulse);
+                if (intensity > 0.01f && !compact)
+                    ModeGraphics::paintButtonSlime(g, row.withTrimmedLeft(18.0f).withTrimmedRight(18.0f),
+                                                   couch.isWizard(), gCol, reactor.clock, intensity, reactor.kickPulse, 9.0f, 2);
+            }
         }
     }
 
@@ -1717,6 +1847,308 @@ namespace Kush
     {
         const float intensity = couch.visualIntensity();
         const auto& spec = kThemeSpecs[(size_t) juce::jlimit(0, (int) kThemeSpecs.size() - 1, couch.theme())];
+        const juce::Colour auraCol(spec.aura);
+        const juce::Colour prismCol(spec.prism);
+
+        //----------------------------------------------------------------------
+        // 1. TRACK SENDS & INSERT FX RACK OVERLAY (Opened by tapping A on any mixer track, closed by B)
+        //----------------------------------------------------------------------
+        if (couch.isMixRackOpen())
+        {
+            const int t = couch.track();
+            const auto colour = colourOf(t);
+            const int rackRow = couch.mixRackCursor();
+            const auto& m = session.mixer(t);
+            const auto& soundName = session.getGroove().tracks[(size_t) t].sound;
+
+            // Header bar: LB [Track] RB   /   Sends & FX Rack   +   Back pill & Mascot
+            auto top = area.removeFromTop(78).reduced(0, 4);
+            g.setColour(kPanel);
+            g.fillRoundedRectangle(top, 15.0f);
+            ModeGraphics::paintGlintingBorder(g, top, 15.0f, couch.isWizard(), colour, prismCol,
+                                              reactor.clock, intensity, reactor.kickPulse, 1.8f, 0.31f);
+
+            paintButton(g, Button::LB, top.getX() + 16.0f, top.getCentreY(), 28.0f);
+            Icons::trackRole(g, { top.getX() + 56.0f, top.getCentreY() - 10.0f, 20.0f, 20.0f }, t, colour, session.looperRig(t));
+            text(g, m.name, { top.getX() + 82.0f, top.getY(), 110.0f, top.getHeight() }, 27, colour, juce::Justification::centredLeft, true);
+            paintButton(g, Button::RB, top.getX() + 194.0f, top.getCentreY(), 28.0f);
+
+            text(g, "Sends & Effects Rack", { top.getX() + 252.0f, top.getY() + 6.0f, 360.0f, 34.0f }, 28, kText, juce::Justification::centredLeft, true);
+            text(g, displayName(soundName) + "   /   Up & Down selects   /   Left & Right adjusts   /   A cycles FX",
+                 { top.getX() + 252.0f, top.getY() + 40.0f, 620.0f, 24.0f }, 16.5f, kDim);
+
+            // Compact Back-to-Mixer button on right + mini mascot badge
+            const Area backBtn { top.getRight() - 188.0f, top.getCentreY() - 20.0f, 124.0f, 40.0f };
+            g.setColour(kCell);
+            g.fillRoundedRectangle(backBtn, 10.0f);
+            paintButton(g, Button::B, backBtn.getX() + 10.0f, backBtn.getCentreY(), 22.0f);
+            text(g, "Mixer", backBtn.withTrimmedLeft(36.0f), 19, kText, juce::Justification::centredLeft, true);
+            buttonTarget(backBtn, Button::B);
+
+            const Area modeMini { top.getRight() - 54.0f, top.getCentreY() - 22.0f, 44.0f, 44.0f };
+            ModeGraphics::paintModeBadgePill(g, modeMini, couch.isWizard(), reactor, session.isPlaying(),
+                                             kPanel, kText, kLeaf, intensity, false);
+            targets.push_back({ modeMini, [this](Point, bool) { couch.toggleMode(); } });
+
+            area.removeFromTop(10.0f);
+
+            // Split into Left (Bus Sends) and Right (3 Insert FX Slots in signal chain)
+            auto leftPanel = area.removeFromLeft(420.0f);
+            area.removeFromLeft(16.0f);
+            auto rightPanel = area;
+
+            // --- LEFT PANEL: BUS SENDS (Reverb & Echo) ---
+            g.setColour(kPanel.withAlpha(0.75f));
+            g.fillRoundedRectangle(leftPanel, 16.0f);
+            auto sendsIn = leftPanel.reduced(14.0f, 12.0f);
+            text(g, "EFFECTS SENDS", sendsIn.removeFromTop(26.0f), 15.0f, kLeaf, juce::Justification::centredLeft, true);
+            text(g, "Route this channel into Kush's shared room & delay buses", sendsIn.removeFromTop(22.0f), 14.5f, kDim);
+            sendsIn.removeFromTop(8.0f);
+
+            const float sendCardH = (sendsIn.getHeight() - 12.0f) * 0.5f;
+            const SynthVisuals::SynthSnapshot dummySnap;
+            for (int bus = 0; bus < 2; ++bus)
+            {
+                const Area card = sendsIn.removeFromTop(sendCardH);
+                if (bus == 0) sendsIn.removeFromTop(12.0f);
+                const bool here = (rackRow == bus);
+                const bool isRev = (bus == Session::kReverbSend);
+                const float val = session.getSend(t, bus);
+                const juce::Colour sCol = isRev ? juce::Colour(0xffa47aff) : juce::Colour(0xff4df0ff);
+
+                g.setColour(here ? kPanel.interpolatedWith(sCol, 0.22f) : kBack.withAlpha(0.75f));
+                g.fillRoundedRectangle(card, 14.0f);
+
+                const Area vis { card.getX() + 14.0f, card.getY() + 14.0f, 96.0f, card.getHeight() - 28.0f };
+                SynthVisuals::paintControlVisual(g, vis,
+                                                 isRev ? SynthVisuals::ControlKind::ReverbHalos : SynthVisuals::ControlKind::EchoTrails,
+                                                 val, reactor, sCol, kBack, kCell, kText, here, dummySnap);
+
+                const Area info = card.withTrimmedLeft(122.0f).reduced(10.0f, 12.0f);
+                text(g, isRev ? "Reverb Send" : "Echo Send", info.withHeight(28.0f), 23.0f, here ? kText : kText.withAlpha(0.9f), juce::Justification::centredLeft, true);
+                text(g, juce::String(juce::roundToInt(val * 100.0f)) + "%", info.withHeight(28.0f), 22.0f, sCol, juce::Justification::centredRight, true);
+                text(g, isRev ? "Spacious room & cathedral tail" : "1/8D bouncing stereo ping-pong",
+                     info.withTrimmedTop(30.0f).withHeight(22.0f), 14.5f, kDim);
+
+                // Draggable glowing send bar
+                const Area bar { info.getX(), info.getBottom() - 26.0f, info.getWidth(), 20.0f };
+                g.setColour(kBack);
+                g.fillRoundedRectangle(bar, 10.0f);
+                const float fw = juce::jmax(val > 0.005f ? 14.0f : 0.0f, bar.getWidth() * val);
+                if (fw > 0.5f)
+                {
+                    g.setGradientFill(juce::ColourGradient(sCol.darker(0.2f), bar.getX(), bar.getY(),
+                                                           sCol.brighter(0.2f), bar.getX() + fw, bar.getY(), false));
+                    g.fillRoundedRectangle(bar.withWidth(fw), 10.0f);
+                }
+                const float tx = bar.getX() + bar.getWidth() * val;
+                g.setColour(kText);
+                g.fillEllipse(tx - 7.0f, bar.getCentreY() - 7.0f, 14.0f, 14.0f);
+
+                targets.push_back({ card, [this, t, bus, bar](Point pt, bool right)
+                {
+                    couch.mixRackRow = bus;
+                    if (right) { session.setSend(t, bus, 0.0f); return; }
+                    drag = [this, t, bus, bar](Point p)
+                    {
+                        session.setSend(t, bus, juce::jlimit(0.0f, 1.0f, (p.x - bar.getX()) / bar.getWidth()));
+                    };
+                    drag(pt);
+                } });
+
+                if (here)
+                {
+                    drawCursor(g, card, 14.0f, kText, sCol, intensity, reactor.kickPulse);
+                    if (intensity > 0.01f)
+                        ModeGraphics::paintButtonSlime(g, card.reduced(20.0f, 0.0f), couch.isWizard(), sCol,
+                                                       reactor.clock, intensity, reactor.kickPulse, 10.0f, 3);
+                }
+            }
+
+            // --- RIGHT PANEL: 3 INSERT EFFECTS SLOTS (Graphical Stompboxes) ---
+            g.setColour(kPanel.withAlpha(0.75f));
+            g.fillRoundedRectangle(rightPanel, 16.0f);
+            auto fxIn = rightPanel.reduced(16.0f, 12.0f);
+            text(g, "INSERT EFFECTS SLOTS   (SIGNAL CHAIN:  1  ->  2  ->  3)", fxIn.removeFromTop(26.0f), 15.0f, colour, juce::Justification::centredLeft, true);
+            text(g, "Stack up to 3 effects directly on this channel   /   Tap A to change, X to bypass, Y to clear",
+                 fxIn.removeFromTop(22.0f), 14.5f, kDim);
+            fxIn.removeFromTop(8.0f);
+
+            // Quick-pick Hachi FX palette strip (2 sleek rows of 7) at bottom of Right Panel
+            const auto paletteStrip = fxIn.removeFromBottom(52.0f);
+            fxIn.removeFromBottom(6.0f);
+
+            const float slotH = (fxIn.getHeight() - 20.0f) / (float) Session::kMixFxSlots;
+            for (int s = 0; s < Session::kMixFxSlots; ++s)
+            {
+                const Area card = fxIn.removeFromTop(slotH);
+                if (s + 1 < Session::kMixFxSlots) fxIn.removeFromTop(10.0f);
+                const bool here = (rackRow == 2 + s);
+                const auto info = session.getMixFxSlot(t, s);
+                const bool loaded = info.xmlType.isNotEmpty();
+                const juce::Colour fxCol = loaded ? SynthVisuals::fxSlotColour(info.name, colour, kLeaf, auraCol, prismCol) : kDim;
+
+                g.setColour(here ? kPanel.interpolatedWith(fxCol, loaded ? 0.22f : 0.10f)
+                                 : loaded ? kBack.interpolatedWith(fxCol, info.enabled ? 0.10f : 0.03f)
+                                          : kBack.withAlpha(0.55f));
+                g.fillRoundedRectangle(card, 14.0f);
+                if (!loaded)
+                {
+                    g.setColour(kCell.withAlpha(0.8f));
+                    g.drawRoundedRectangle(card, 14.0f, 1.4f);
+                }
+
+                // Left: Slot number & Power LED + Mini Effect Visual
+                const Area slotTag { card.getX() + 12.0f, card.getY() + 10.0f, 52.0f, 22.0f };
+                g.setColour(loaded && info.enabled ? fxCol.withAlpha(0.28f) : kCell.withAlpha(0.6f));
+                g.fillRoundedRectangle(slotTag, 6.0f);
+                g.setColour(loaded && info.enabled ? fxCol : kDim.withAlpha(0.45f));
+                g.fillEllipse(slotTag.getX() + 7.0f, slotTag.getCentreY() - 4.0f, 8.0f, 8.0f);
+                text(g, "FX " + juce::String(s + 1), slotTag.withTrimmedLeft(18.0f), 13.0f, loaded && info.enabled ? kText : kDim, juce::Justification::centredLeft, true);
+
+                const Area vis { card.getX() + 12.0f, card.getY() + 38.0f, 76.0f, card.getHeight() - 48.0f };
+                if (loaded)
+                {
+                    const auto kind = info.name == "Drive" ? SynthVisuals::ControlKind::Overdrive
+                                    : info.name == "Duck" ? SynthVisuals::ControlKind::RhythmPump
+                                    : info.name == "Chorus" ? SynthVisuals::ControlKind::WaveMulti
+                                    : info.name == "Filter" || info.name == "Wah" ? SynthVisuals::ControlKind::FilterCutoff
+                                    : info.name == "Echo" ? SynthVisuals::ControlKind::EchoTrails
+                                    : info.name == "Reverb" || info.name == "Spring" ? SynthVisuals::ControlKind::ReverbHalos
+                                    : info.name == "AutoPan" ? SynthVisuals::ControlKind::PanArc
+                                    : info.name == "Pitch" ? SynthVisuals::ControlKind::PitchArc
+                                                           : SynthVisuals::ControlKind::LevelMeter;
+                    SynthVisuals::paintControlVisual(g, vis, kind, info.enabled ? info.amount : 0.0f,
+                                                     reactor, info.enabled ? fxCol : kDim, kBack, kCell, kText, here, dummySnap);
+                }
+                else
+                {
+                    g.setColour(kBack.withAlpha(0.6f));
+                    g.fillRoundedRectangle(vis, 7.0f);
+                    Icons::plusIcon(g, vis.reduced(18.0f, 10.0f), here ? kLeaf : kDim.withAlpha(0.6f));
+                }
+
+                // Middle: Effect title, plain-English hint, and interactive Amount bar
+                const Area mid = card.withTrimmedLeft(102.0f).withTrimmedRight(164.0f).reduced(4.0f, 10.0f);
+                if (loaded)
+                {
+                    text(g, info.name + (info.enabled ? juce::String() : juce::String("   (Bypassed)")),
+                         mid.withHeight(26.0f), 22.0f, info.enabled ? kText : kDim, juce::Justification::centredLeft, true);
+                    text(g, info.valueText, mid.withHeight(26.0f), 20.0f, info.enabled ? fxCol : kDim, juce::Justification::centredRight, true);
+                    text(g, info.hint, mid.withTrimmedTop(26.0f).withHeight(20.0f), 14.5f, kDim);
+
+                    const Area bar { mid.getX(), mid.getBottom() - 20.0f, mid.getWidth(), 16.0f };
+                    g.setColour(kBack);
+                    g.fillRoundedRectangle(bar, 8.0f);
+                    const float fw = juce::jmax(info.amount > 0.005f ? 12.0f : 0.0f, bar.getWidth() * info.amount);
+                    if (fw > 0.5f)
+                    {
+                        g.setColour((info.enabled ? fxCol : kDim).withAlpha(info.enabled ? 0.9f : 0.35f));
+                        g.fillRoundedRectangle(bar.withWidth(fw), 8.0f);
+                    }
+                    const float tx = bar.getX() + bar.getWidth() * info.amount;
+                    g.setColour(info.enabled ? kText : kDim);
+                    g.fillEllipse(tx - 6.0f, bar.getCentreY() - 6.0f, 12.0f, 12.0f);
+
+                    // Action pills on right (Next FX, Bypass, Clear)
+                    const Area actions = card.withLeft(card.getRight() - 154.0f).reduced(8.0f, 12.0f);
+                    const Area nextBtn = actions.withHeight(28.0f);
+                    g.setColour(fxCol.withAlpha(0.22f));
+                    g.fillRoundedRectangle(nextBtn, 8.0f);
+                    text(g, "Next FX", nextBtn, 15.0f, kText, juce::Justification::centred, true);
+
+                    const Area botRow = actions.withTop(actions.getBottom() - 28.0f);
+                    const Area bypBtn = botRow.withWidth(botRow.getWidth() * 0.5f - 3.0f);
+                    const Area clrBtn = botRow.withTrimmedLeft(botRow.getWidth() * 0.5f + 3.0f);
+                    g.setColour(info.enabled ? kCell : kRecord.withAlpha(0.35f));
+                    g.fillRoundedRectangle(bypBtn, 8.0f);
+                    text(g, info.enabled ? "On" : "Off", bypBtn, 14.5f, kText, juce::Justification::centred, true);
+                    g.setColour(kCell.withAlpha(0.8f));
+                    g.fillRoundedRectangle(clrBtn, 8.0f);
+                    text(g, "Clear", clrBtn, 14.5f, kRecord.brighter(0.15f), juce::Justification::centred, true);
+
+                    targets.push_back({ card, [this, t, s, bar](Point pt, bool right)
+                    {
+                        couch.mixRackRow = 2 + s;
+                        if (right) { session.toggleMixFxSlot(t, s); return; }
+                        if (pt.x >= bar.getX() - 8.0f && pt.x <= bar.getRight() + 8.0f)
+                        {
+                            drag = [this, t, s, bar](Point p)
+                            {
+                                session.setMixFxSlotAmount(t, s, juce::jlimit(0.0f, 1.0f, (p.x - bar.getX()) / bar.getWidth()));
+                            };
+                            drag(pt);
+                        }
+                    } });
+                    targets.push_back({ nextBtn, [this, t, s](Point, bool right)
+                    {
+                        couch.mixRackRow = 2 + s;
+                        session.cycleMixFxSlot(t, s, right ? -1 : 1);
+                    } });
+                    targets.push_back({ bypBtn, [this, t, s](Point, bool)
+                    {
+                        couch.mixRackRow = 2 + s;
+                        session.toggleMixFxSlot(t, s);
+                    } });
+                    targets.push_back({ clrBtn, [this, t, s](Point, bool)
+                    {
+                        couch.mixRackRow = 2 + s;
+                        session.clearMixFxSlot(t, s);
+                    } });
+                }
+                else
+                {
+                    text(g, "Empty Effect Slot", mid.withHeight(30.0f), 21.0f, here ? kText : kDim, juce::Justification::centredLeft, true);
+                    text(g, "Press A or Left / Right to drop in Drive, Chorus, Spring, Wah, Filter...",
+                         mid.withTrimmedTop(30.0f).withHeight(24.0f), 15.0f, kDim.withAlpha(0.85f));
+                    const Area addBtn = card.withLeft(card.getRight() - 154.0f).reduced(10.0f, 26.0f);
+                    g.setColour(here ? kLeaf : kCell);
+                    g.fillRoundedRectangle(addBtn, 10.0f);
+                    text(g, "+ Add FX", addBtn, 17.0f, here ? kBack : kText, juce::Justification::centred, true);
+
+                    targets.push_back({ card, [this, t, s](Point, bool right)
+                    {
+                        couch.mixRackRow = 2 + s;
+                        session.cycleMixFxSlot(t, s, right ? -1 : 1);
+                    } });
+                }
+
+                if (here)
+                    drawCursor(g, card, 14.0f, kText, loaded ? fxCol : kLeaf, intensity, reactor.kickPulse);
+            }
+
+            // Quick-click Hachi Effect Palette (2 rows x 7 chips, super couch-readable!)
+            const auto& choices = Session::mixFxChoices();
+            const int perRow = ((int) choices.size() + 1) / 2;
+            const float chipW = paletteStrip.getWidth() / (float) perRow;
+            const float chipH = paletteStrip.getHeight() * 0.5f;
+            const int targetSlot = juce::jlimit(0, Session::kMixFxSlots - 1, rackRow >= 2 ? rackRow - 2 : 0);
+            const auto activeSlotInfo = session.getMixFxSlot(t, targetSlot);
+            for (int c = 0; c < (int) choices.size(); ++c)
+            {
+                const auto& ch = choices[(size_t) c];
+                const int r = c / perRow, colIdx = c % perRow;
+                const Area chip = Area(paletteStrip.getX() + (float) colIdx * chipW,
+                                       paletteStrip.getY() + (float) r * chipH, chipW, chipH).reduced(2.0f, 2.0f);
+                const bool isSelected = activeSlotInfo.xmlType == ch.xmlType;
+                const auto cCol = SynthVisuals::fxSlotColour(ch.name, colour, kLeaf, auraCol, prismCol);
+                g.setColour(isSelected ? cCol : kBack.withAlpha(0.8f));
+                g.fillRoundedRectangle(chip, 6.5f);
+                if (!isSelected)
+                {
+                    g.setColour(cCol.withAlpha(0.35f));
+                    g.drawRoundedRectangle(chip, 6.5f, 1.0f);
+                }
+                text(g, ch.name, chip.reduced(3.0f, 0.0f), 13.0f, isSelected ? kBack : kText.withAlpha(0.90f), juce::Justification::centred, true);
+                targets.push_back({ chip, [this, t, targetSlot, xml = juce::String(ch.xmlType)](Point, bool)
+                {
+                    couch.mixRackRow = 2 + targetSlot;
+                    session.setMixFxSlotType(t, targetSlot, xml);
+                } });
+            }
+            return;
+        }
+
         if (couch.voices && couch.isDrums())
         {
             auto head = area.removeFromTop(42);
@@ -1757,6 +2189,10 @@ namespace Kush
             }
             return;
         }
+
+        //----------------------------------------------------------------------
+        // 2. MAIN 8-TRACK MIXER WITH INSERT FX SLOTS & GRAPHICAL BUS SENDS
+        //----------------------------------------------------------------------
         const bool huge = session.hugeEnabled();
         auto panel = area.removeFromBottom(80).reduced(6, 6);
         buttonTarget(panel, Button::B);
@@ -1771,11 +2207,11 @@ namespace Kush
         {
             const float shift = std::sin(reactor.phase * 0.9f) * 160.0f;
             juce::ColourGradient sheen(kLeaf.withAlpha(0.75f), panel.getX() + shift, panel.getY(),
-                                       juce::Colour(spec.prism).withAlpha(0.75f), panel.getRight() + shift, panel.getBottom(), false);
-            sheen.addColour(0.5, juce::Colour(spec.aura).withAlpha(0.75f));
+                                       prismCol.withAlpha(0.75f), panel.getRight() + shift, panel.getBottom(), false);
+            sheen.addColour(0.5, auraCol.withAlpha(0.75f));
             g.setGradientFill(sheen);
             g.drawRoundedRectangle(panel, 14.0f, 2.0f + reactor.kickPulse * 1.0f);
-            ModeGraphics::paintGlintingBorder(g, panel, 14.0f, couch.isWizard(), kLeaf, juce::Colour(spec.prism),
+            ModeGraphics::paintGlintingBorder(g, panel, 14.0f, couch.isWizard(), kLeaf, prismCol,
                                               reactor.clock, intensity, reactor.kickPulse, 2.0f, 0.77f);
             ModeGraphics::paintButtonSlime(g, panel, couch.isWizard(), kLeaf, reactor.clock, intensity, reactor.kickPulse, 12.0f, 4);
         }
@@ -1795,7 +2231,7 @@ namespace Kush
             const bool lit = masterDb > db;
             const bool isHold = intensity > 0.01f && reactor.masterHold > 0.01f && i == juce::jlimit(0, 39, holdLed);
             if (lit)
-                g.setColour(i > 35 ? kRecord : i > 30 ? juce::Colour(spec.prism) : kLeaf.interpolatedWith(juce::Colour(spec.aura), (float) i / 55.0f));
+                g.setColour(i > 35 ? kRecord : i > 30 ? prismCol : kLeaf.interpolatedWith(auraCol, (float) i / 55.0f));
             else if (isHold)
                 g.setColour(kText.withAlpha(0.85f));
             else
@@ -1803,85 +2239,198 @@ namespace Kush
             g.fillRoundedRectangle(lx, panel.getCentreY() - 13, 10, 26, 3);
         }
         fx.paintRipples(g, intensity);
+
         const float w = area.getWidth() / kTracks;
         for (int t = 0; t < kTracks; ++t)
         {
             auto& m = session.mixer(t);
-            const Area strip = Area(area.getX() + (float) t * w, area.getY(), w, area.getHeight()).reduced(6, 4);
+            const Area strip = Area(area.getX() + (float) t * w, area.getY(), w, area.getHeight()).reduced(5, 4);
             const bool muted = m.mute.load(), solo = m.solo.load();
+            const bool selected = (t == couch.track());
             const auto colour = muted ? kDim : colourOf(t);
             const float lvl = muted ? 0.0f : juce::jlimit(0.0f, 1.0f, meters[(size_t) t]);
+
             g.setColour(kPanel);
             g.fillRoundedRectangle(strip, 14);
             if (!muted && intensity > 0.01f && lvl > 0.05f)
             {
                 g.setGradientFill(juce::ColourGradient(colour.withAlpha(juce::jmin(0.24f, lvl * 0.22f * intensity)),
                                                        strip.getCentreX(), strip.getY(),
-                                                       colour.withAlpha(0.0f), strip.getCentreX(), strip.getY() + 72.0f, false));
-                g.fillRoundedRectangle(strip.withHeight(72.0f), 14.0f);
+                                                       colour.withAlpha(0.0f), strip.getCentreX(), strip.getY() + 62.0f, false));
+                g.fillRoundedRectangle(strip.withHeight(62.0f), 14.0f);
             }
-            Icons::trackRole(g, { strip.getCentreX() - 9.0f, strip.getY() + 8.0f, 18.0f, 16.0f }, t, colour);
-            text(g, m.name, strip.withTrimmedTop(22).withHeight(30), 21, colour, juce::Justification::centred, true);
 
-            const auto lane = strip.withTrimmedTop(58).withTrimmedBottom(120).withSizeKeepingCentre(46, strip.getHeight() - 178);
+            // 1. Track Icon + Name
+            Icons::trackRole(g, { strip.getCentreX() - 8.5f, strip.getY() + 6.0f, 17.0f, 15.0f }, t, colour, session.looperRig(t));
+            text(g, m.name, strip.withTrimmedTop(20.0f).withHeight(24.0f), 19, colour, juce::Justification::centred, true);
+
+            // 2. 3 Compact Graphical Insert FX Slot Badges right below Track Name!
+            const float fxStartY = strip.getY() + 47.0f;
+            for (int s = 0; s < Session::kMixFxSlots; ++s)
+            {
+                const Area slotBox { strip.getX() + 7.0f, fxStartY + (float) s * 22.0f, strip.getWidth() - 14.0f, 19.0f };
+                const auto fxInfo = session.getMixFxSlot(t, s);
+                const bool loaded = fxInfo.xmlType.isNotEmpty();
+                const auto fxCol = loaded ? SynthVisuals::fxSlotColour(fxInfo.name, colour, kLeaf, auraCol, prismCol) : kCell;
+
+                g.setColour(loaded ? kBack.interpolatedWith(fxCol, fxInfo.enabled ? 0.14f : 0.04f) : kBack.withAlpha(0.45f));
+                g.fillRoundedRectangle(slotBox, 5.5f);
+                if (loaded)
+                {
+                    // Live proportional intensity fill bar along bottom of FX badge
+                    if (fxInfo.enabled && fxInfo.amount > 0.01f)
+                    {
+                        g.setColour(fxCol.withAlpha(0.32f));
+                        g.fillRoundedRectangle(slotBox.withWidth(juce::jmax(8.0f, slotBox.getWidth() * fxInfo.amount)), 5.5f);
+                    }
+                    g.setColour(fxInfo.enabled ? fxCol : kDim.withAlpha(0.45f));
+                    g.fillEllipse(slotBox.getX() + 5.0f, slotBox.getCentreY() - 3.0f, 6.0f, 6.0f);
+                    text(g, fxInfo.name, slotBox.withTrimmedLeft(14.0f).withTrimmedRight(30.0f), 12.5f,
+                         fxInfo.enabled ? kText : kDim, juce::Justification::centredLeft, true);
+                    text(g, fxInfo.enabled ? juce::String(juce::roundToInt(fxInfo.amount * 100.0f)) : juce::String("--"),
+                         slotBox.withTrimmedRight(4.0f), 11.5f, fxInfo.enabled ? fxCol.interpolatedWith(kText, 0.35f) : kDim, juce::Justification::centredRight, true);
+                }
+                else
+                {
+                    g.setColour(kCell.withAlpha(0.55f));
+                    g.drawRoundedRectangle(slotBox, 5.5f, 0.9f);
+                    text(g, "+ FX " + juce::String(s + 1), slotBox, 11.5f, kDim.withAlpha(0.58f), juce::Justification::centred);
+                }
+
+                targets.push_back({ slotBox, [this, t, s](Point, bool right)
+                {
+                    couch.changeTrack(t - couch.track());
+                    if (right) { session.toggleMixFxSlot(t, s); return; }
+                    couch.openMixRack(2 + s);
+                } });
+            }
+
+            // 3. Volume Fader + Live Peak Meter (y = 224..390 -> lush tall fader, click(268, 300) cleanly sets volume < -16 dB!)
+            const Area lane { strip.getCentreX() - 21.0f, strip.getY() + 116.0f, 42.0f, 166.0f };
             g.setColour(kCell);
-            g.fillRoundedRectangle(lane, 10);
-            targets.push_back({ strip, [this, t, lane, strip](Point point, bool right)
+            g.fillRoundedRectangle(lane, 9.0f);
+
+            const auto heightOf = [&](float db) { return lane.getHeight() * juce::jlimit(0.0f, 1.0f, (db + 48.0f) / 54.0f); };
+            const float level = heightOf(m.volumeDb.load());
+            g.setColour(colour.withAlpha(0.42f));
+            g.fillRoundedRectangle(lane.withTop(lane.getBottom() - level), 9.0f);
+            const float meterH = heightOf(juce::Decibels::gainToDecibels(meters[(size_t) t], -60.0f));
+            g.setColour(colour.brighter(0.3f));
+            g.fillRoundedRectangle(lane.withTop(lane.getBottom() - meterH).reduced(13, 0), 4.0f);
+            if (intensity > 0.01f && reactor.trackHolds[(size_t) t] > 0.015f)
+            {
+                const float holdH = heightOf(juce::Decibels::gainToDecibels(reactor.trackHolds[(size_t) t], -60.0f));
+                g.setColour(kText.withAlpha(0.85f));
+                g.fillRoundedRectangle(lane.getX() + 13.0f, lane.getBottom() - holdH - 2.0f, lane.getWidth() - 26.0f, 3.0f, 1.5f);
+            }
+            g.setColour(kText);
+            g.fillRoundedRectangle(lane.getX() - 7.0f, lane.getBottom() - level - 3.5f, lane.getWidth() + 14.0f, 7.0f, 3.5f);
+
+            // 4. dB Readout + Compact Pan Rail
+            const float db = m.volumeDb.load(), pan = m.pan.load();
+            const Area dbBox { strip.getX() + 4.0f, lane.getBottom() + 4.0f, strip.getWidth() - 8.0f, 24.0f };
+            text(g, db <= -60 ? juce::String("Off") : juce::String(db, 0) + " dB", dbBox, 18.0f, kText, juce::Justification::centred, true);
+
+            const Area panRow { strip.getX() + 8.0f, dbBox.getBottom() + 2.0f, strip.getWidth() - 16.0f, 16.0f };
+            const float railW = 68.0f;
+            const Area panRail { panRow.getCentreX() - railW * 0.5f, panRow.getCentreY() - 2.0f, railW, 4.0f };
+            g.setColour(kCell);
+            g.fillRoundedRectangle(panRail, 2.0f);
+            g.setColour(kDim.withAlpha(0.55f));
+            g.fillRect(panRail.getCentreX() - 0.5f, panRail.getY() - 2.0f, 1.0f, 8.0f);
+            const float dotX = panRail.getCentreX() + juce::jlimit(-1.0f, 1.0f, pan) * (railW * 0.5f - 4.0f);
+            g.setColour(std::abs(pan) < 0.05f ? kDim : colour);
+            g.fillEllipse(dotX - 4.0f, panRail.getCentreY() - 4.0f, 8.0f, 8.0f);
+
+            // 5. Graphical Bus Sends (Reverb & Echo Mini-Dials side-by-side!)
+            const Area sendsRow { strip.getX() + 6.0f, panRow.getBottom() + 5.0f, strip.getWidth() - 12.0f, 28.0f };
+            const float halfSendW = (sendsRow.getWidth() - 4.0f) * 0.5f;
+            const Area revBox = sendsRow.withWidth(halfSendW);
+            const Area echBox = sendsRow.withTrimmedLeft(halfSendW + 4.0f);
+            SynthVisuals::paintSendMiniDial(g, revBox, "REV", session.getSend(t, Session::kReverbSend),
+                                            juce::Colour(0xffa47aff), kBack, kCell, kText, kDim, false);
+            SynthVisuals::paintSendMiniDial(g, echBox, "ECH", session.getSend(t, Session::kEchoSend),
+                                            juce::Colour(0xff4df0ff), kBack, kCell, kText, kDim, false);
+
+            // 6. Bottom Status: Mute / Solo pill OR sleek "[A] Sends & FX" pill on selected strip!
+            const Area botArea { strip.getX() + 8.0f, strip.getBottom() - 36.0f, strip.getWidth() - 16.0f, 28.0f };
+            if (muted || solo)
+            {
+                g.setColour(muted ? kRecord : kLeaf);
+                g.fillRoundedRectangle(botArea, 9.0f);
+                const Area iconBox { botArea.getX() + 10.0f, botArea.getCentreY() - 7.5f, 15.0f, 15.0f };
+                if (muted) Icons::muteSpeaker(g, iconBox, kBack);
+                else Icons::soloHeadphones(g, iconBox, kBack);
+                text(g, muted ? "Mute" : "Solo", botArea.withTrimmedLeft(20.0f), 16.0f, kBack, juce::Justification::centred, true);
+            }
+            else if (selected)
+            {
+                g.setColour(colour.withAlpha(0.22f));
+                g.fillRoundedRectangle(botArea, 9.0f);
+                g.setColour(colour.withAlpha(0.55f));
+                g.drawRoundedRectangle(botArea, 9.0f, 1.0f);
+                g.setColour(juce::Colour(0xff6fcf5b));
+                g.fillEllipse(botArea.getX() + 6.0f, botArea.getCentreY() - 8.5f, 17.0f, 17.0f);
+                text(g, "A", { botArea.getX() + 6.0f, botArea.getCentreY() - 8.5f, 17.0f, 17.0f }, 12.0f, juce::Colour(0xff120c1d), juce::Justification::centred, true);
+                text(g, "Sends & FX", botArea.withTrimmedLeft(24.0f), 13.5f, kText, juce::Justification::centred, true);
+            }
+
+            // Strip hit targets (register base fader/pan/mute BEFORE specific FX slots & send dials so specific targets win!)
+            // Since last-drawn wins in pointerDown, push strip base target first, then specific overrides on top:
+            targets.push_back({ strip, [this, t, lane, strip, panRow, botArea, muted, solo](Point point, bool right)
             {
                 couch.changeTrack(t - couch.track());
                 if (right) return hold(Button::Y);
-                if (point.y < lane.getY() || point.y > strip.getBottom() - 50)
-                    return hold(Button::X);
-                if (point.y > strip.getBottom() - 78)
+                if (botArea.contains(point))
+                {
+                    if (muted || solo) return hold(Button::X);
+                    couch.openMixRack(0);
+                    return;
+                }
+                if (panRow.expanded(4.0f, 4.0f).contains(point))
                     drag = [this, t, strip](Point pos) { session.setPan(t, (pos.x - strip.getCentreX()) * 2 / strip.getWidth()); };
-                else if (lane.expanded(14, 8).contains(point))
+                else if (point.y < strip.getY() + 45.0f)
+                    return hold(Button::X);
+                else if (lane.expanded(18.0f, 10.0f).contains(point))
                     drag = [this, t, lane](Point pos)
                     {
                         session.setVolume(t, pos.y >= lane.getBottom() ? -60.f : 6.f - 54.f * (pos.y - lane.getY()) / lane.getHeight());
                     };
                 if (drag) drag(point);
             } });
-            const auto heightOf = [&](float db) { return lane.getHeight() * juce::jlimit(0.0f, 1.0f, (db + 48.0f) / 54.0f); };
-            const float level = heightOf(m.volumeDb.load());
-            g.setColour(colour.withAlpha(0.4f));
-            g.fillRoundedRectangle(lane.withTop(lane.getBottom() - level), 10);
-            const float meterH = heightOf(juce::Decibels::gainToDecibels(meters[(size_t) t], -60.0f));
-            g.setColour(colour.brighter(0.3f));
-            g.fillRoundedRectangle(lane.withTop(lane.getBottom() - meterH).reduced(14, 0), 5);
-            if (intensity > 0.01f && reactor.trackHolds[(size_t) t] > 0.015f)
+            // Re-push specific FX slot & Send dial targets AFTER base strip target so they take precedence!
+            for (int s = 0; s < Session::kMixFxSlots; ++s)
             {
-                const float holdH = heightOf(juce::Decibels::gainToDecibels(reactor.trackHolds[(size_t) t], -60.0f));
-                g.setColour(kText.withAlpha(0.85f));
-                g.fillRoundedRectangle(lane.getX() + 14.0f, lane.getBottom() - holdH - 2.0f, lane.getWidth() - 28.0f, 3.0f, 1.5f);
+                const Area slotBox { strip.getX() + 7.0f, fxStartY + (float) s * 22.0f, strip.getWidth() - 14.0f, 19.0f };
+                targets.push_back({ slotBox, [this, t, s](Point, bool right)
+                {
+                    couch.changeTrack(t - couch.track());
+                    if (right) { session.toggleMixFxSlot(t, s); return; }
+                    couch.openMixRack(2 + s);
+                } });
             }
-            g.setColour(kText);
-            g.fillRoundedRectangle(lane.getX() - 8, lane.getBottom() - level - 4, lane.getWidth() + 16, 8, 4);
+            targets.push_back({ revBox, [this, t, revBox](Point pt, bool right)
+            {
+                couch.changeTrack(t - couch.track());
+                if (right) { session.setSend(t, Session::kReverbSend, 0.0f); return; }
+                drag = [this, t, startY = pt.y, startVal = session.getSend(t, Session::kReverbSend)](Point p)
+                {
+                    session.setSend(t, Session::kReverbSend, juce::jlimit(0.0f, 1.0f, startVal + (startY - p.y) / 90.0f));
+                };
+                if (revBox.contains(pt)) couch.openMixRack(0);
+            } });
+            targets.push_back({ echBox, [this, t, echBox](Point pt, bool right)
+            {
+                couch.changeTrack(t - couch.track());
+                if (right) { session.setSend(t, Session::kEchoSend, 0.0f); return; }
+                drag = [this, t, startY = pt.y, startVal = session.getSend(t, Session::kEchoSend)](Point p)
+                {
+                    session.setSend(t, Session::kEchoSend, juce::jlimit(0.0f, 1.0f, startVal + (startY - p.y) / 90.0f));
+                };
+                if (echBox.contains(pt)) couch.openMixRack(1);
+            } });
 
-            auto bottom = strip.withTop(strip.getBottom() - 112);
-            const float db = m.volumeDb.load(), pan = m.pan.load();
-            text(g, db <= -60 ? juce::String("Off") : juce::String(db, 0) + " dB", bottom.removeFromTop(34), 21, kText, juce::Justification::centred);
-            // Compact visual pan rail replacing verbose "Centre / Left / Right" text
-            const auto panRow = bottom.removeFromTop(28);
-            const float railW = 68.0f;
-            const Area panRail { panRow.getCentreX() - railW * 0.5f, panRow.getCentreY() - 2.5f, railW, 5.0f };
-            g.setColour(kCell);
-            g.fillRoundedRectangle(panRail, 2.5f);
-            g.setColour(kDim.withAlpha(0.55f));
-            g.fillRect(panRail.getCentreX() - 0.5f, panRail.getY() - 2.0f, 1.0f, 9.0f);
-            const float dotX = panRail.getCentreX() + juce::jlimit(-1.0f, 1.0f, pan) * (railW * 0.5f - 4.0f);
-            g.setColour(std::abs(pan) < 0.05f ? kDim : colour);
-            g.fillEllipse(dotX - 4.5f, panRail.getCentreY() - 4.5f, 9.0f, 9.0f);
-            if (muted || solo)
-            {
-                const auto tag = bottom.reduced(16, 6);
-                g.setColour(muted ? kRecord : kLeaf);
-                g.fillRoundedRectangle(tag, 10);
-                const Area iconBox { tag.getX() + 12.0f, tag.getCentreY() - 8.0f, 16.0f, 16.0f };
-                if (muted) Icons::muteSpeaker(g, iconBox, kBack);
-                else Icons::soloHeadphones(g, iconBox, kBack);
-                text(g, muted ? "Mute" : "Solo", tag.withTrimmedLeft(22.0f), 18, kBack, juce::Justification::centred, true);
-            }
-            if (t == couch.track())
+            if (selected)
                 drawCursor(g, strip, 14, kText, kLeaf, intensity, reactor.kickPulse);
         }
     }
@@ -1897,8 +2446,9 @@ namespace Kush
         // switching a track's module (and its rows) never moves the menu.
         const bool hanging = couch.trackMenu && !couch.slicing;
         const float rows = (float) juce::jmin(12, (int) couch.menuItems().size());
-        const float height = hanging ? juce::jmin(546.f, 66.f + 40.f * rows) : couch.noteMenu ? 312.f : couch.sceneMenu ? 272.f : tabs ? 440.f : 546.f;
-        const Area box { kWidth / 2 - 330, hanging ? 98.f : 371.f - height / 2, 660, height };
+        const bool optionsTab = tabs && couch.menuTab == Couch::MenuTab::Options;
+        const float height = hanging ? juce::jmin(546.f, 66.f + 40.f * rows) : couch.noteMenu ? 312.f : couch.sceneMenu ? 272.f : optionsTab ? 518.f : tabs ? 440.f : 546.f;
+        const Area box { kWidth / 2 - 330, hanging ? 98.f : optionsTab ? 112.f : 371.f - height / 2, 660, height };
         if (intensity > 0.01f)
         {
             g.setColour(kLeaf.withAlpha(juce::jmin(0.22f, (0.10f + 0.08f * reactor.bass) * intensity)));
@@ -2104,6 +2654,9 @@ namespace Kush
             });
             tap(Button::Right);
             write("1-scenes");
+            couch.startQuest();
+            write("0b-goblin-quest");
+            couch.skipQuest();
             tap(Button::Left); tap(Button::Up); tap(Button::A); tap(Button::A); tap(Button::A);
             for (int i = 0; i < 4; ++i) { tap(Button::RB); tap(Button::Down); }
             tap(Button::RT); tap(Button::Right); tap(Button::Right);
@@ -2127,8 +2680,27 @@ namespace Kush
             tap(Button::RT);
             for (int i = 0; i < 2; ++i) tap(Button::Down);
             write("4-sound");
+            // Preview Guitar Pedalboard & AIRA Vocal Strip looper sub-modules on track 7
+            view.getSession().setLooperRig(7, LooperRig::Guitar);
+            view.getSession().stepLooperPreset(7, 4); // Rock / Desert Fuzz
+            while (couch.track() != 7) tap(Button::RB);
+            tap(Button::Down); tap(Button::Down); tap(Button::Down);
+            write("4b-guitar-pedalboard");
+            view.getSession().setLooperRig(7, LooperRig::Vocal);
+            view.getSession().setLooperPreset(7, 2); // Robot Vocoder
+            write("4c-vocal-aira");
+            view.getSession().undo();
+            view.getSession().undo();
+            view.getSession().undo();
+            view.getSession().undo();
+            while (couch.track() != 2) tap(Button::LB);
             tap(Button::RT);
             write("5-mix");
+            view.getSession().setMixFxSlotType(2, 1, "hachiChorus");
+            view.getSession().setMixFxSlotAmount(2, 1, 0.65f);
+            couch.openMixRack(2);
+            write("5b-mix-rack");
+            couch.closeMixRack();
             tap(Button::LB); tap(Button::LB);
             tap(Button::R3);
             write("5-voices");
@@ -2256,7 +2828,10 @@ namespace Kush
             if (!wasAdvanced) couch.toggleMode();
             tap(Button::RT); tap(Button::RT); tap(Button::RT);
             write("27-goblin-sound");
-            for (int i = 0; i < 5; ++i) tap(Button::LB);   // the drum kit's pad mix
+            for (int i = 0; i < 3; ++i) tap(Button::LB);   // track 2: Acid Drip (deep 3-column Goblin analog synth)
+            tap(Button::Down);
+            write("27b-goblin-analog");
+            for (int i = 0; i < 2; ++i) tap(Button::LB);   // the drum kit's pad mix
             write("28-goblin-drums");
             if (!wasAdvanced) couch.toggleMode();
             // The Auto page, with a filter sweep recorded on the bass.

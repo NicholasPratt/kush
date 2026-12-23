@@ -3,6 +3,8 @@
 A couch groovebox: make techno from the sofa with a game controller. Eight tracks, eight scenes, big
 type, automatic saving and optional mouse controls. In the spirit of Music 2000 and Korg Gadget.
 
+**[Read the Online Manual (GitHub Pages)](https://nicholaspratt.github.io/kush/)** — also accessible in-app from **Back → Options → Online manual**.
+
 | Day | Night |
 |---|---|
 | ![Alien mushroom forest](docs/screenshots/0-title.png) | ![Neon skyline](docs/screenshots/0-night.png) |
@@ -98,9 +100,9 @@ to the row. **A** on **Module** walks the whole way down: **Synth**, **Drums**, 
 then engine, type and sound.
 In Steps, the selected pitch stays near the middle of the piano roll.
 
-**Back → Options → Mode** switches between Wizard Mode (the default, simpler) and Goblin Mode (every control).
-Wizard Mode keeps the slicer focused on choosing, trimming and playing a beat.
-Goblin Mode adds control over cut points, voices and resolution.
+**Back → Options → Mode** switches between **Goblin Mode** (the default, fun & casual couch experience with instant reach-in depth) and **Wizard Mode** (every pro studio control).
+Goblin Mode keeps the slicer focused on choosing, trimming and playing a beat, and launches **Goblin Quest** on first run (skippable anytime, replayable in **Back → Options → Intro quest**).
+Wizard Mode adds control over cut points, voices and resolution, deep analog oscillators/LFOs, chromatic micro-editing, and custom stick automation routing.
 
 ## Record a loop
 

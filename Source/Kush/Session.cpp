@@ -1,10 +1,16 @@
 #include "Session.h"
 #include "../Audio/AnalogSynth.h"
+#include "../Audio/ChorusEffect.h"
+#include "../Audio/DoublerEffect.h"
 #include "../Audio/Drive.h"
 #include "../Audio/DrumSampler.h"
 #include "../Audio/Dynamics.h"
 #include "../Audio/KeySampler.h"
+#include "../Audio/Pedalboard.h"
+#include "../Audio/PitchCorrect.h"
 #include "../Audio/ReverbEffect.h"
+#include "../Audio/SpringReverb.h"
+#include "../Audio/VocoderEffect.h"
 #include "../Model/AppIdentity.h"
 #include "../Model/TrackPalette.h"
 
@@ -37,6 +43,83 @@ namespace Kush
         }
 
         juce::String percent(float v) { return juce::String(juce::roundToInt(v * 100.0f)) + "%"; }
+
+        struct VocalPreset
+        {
+            const char* name;
+            float autoAmt, autoSpeed;       // PitchCorrect: 0..1 amount, ms speed (0=hard snap, 80=gentle)
+            int airaMode;                   // VocoderEffect::Mode
+            float airaMix, airaTone, airaChar;
+            float pitchSt, formantSt;       // PitchEffect: semitones, formant shift
+            float doublerMix, gateThresh;   // Doubler mix, Gate threshold dB
+            float reverbSend, echoSend;
+        };
+
+        constexpr VocalPreset kVocalPresets[] {
+            { "Studio Clean",     0.30f, 55.0f, VocoderEffect::Vocoder,   0.00f, 0.65f, 0.40f,  0.0f,  0.0f, 0.12f, -44.0f, 0.22f, 0.08f },
+            { "Pop Auto-Tune",    0.96f,  2.0f, VocoderEffect::Vocoder,   0.00f, 0.70f, 0.45f,  0.0f,  0.0f, 0.25f, -42.0f, 0.28f, 0.16f },
+            { "Robot Vocoder",    0.85f,  4.0f, VocoderEffect::Robot,     0.92f, 0.72f, 0.60f,  0.0f,  0.0f, 0.20f, -42.0f, 0.24f, 0.20f },
+            { "Synth Choir",      0.75f, 15.0f, VocoderEffect::Choir,     0.85f, 0.78f, 0.70f,  0.0f,  1.2f, 0.45f, -44.0f, 0.42f, 0.22f },
+            { "AIRA Vocoder",     0.65f, 10.0f, VocoderEffect::Vocoder,   0.95f, 0.75f, 0.65f,  0.0f,  0.0f, 0.18f, -42.0f, 0.30f, 0.25f },
+            { "AIRA Scatter",     0.80f,  8.0f, VocoderEffect::Scatter,   0.85f, 0.65f, 0.68f,  0.0f,  0.0f, 0.22f, -40.0f, 0.26f, 0.30f },
+            { "Megaphone Lo-Fi",  0.20f, 45.0f, VocoderEffect::Megaphone, 0.88f, 0.60f, 0.72f,  0.0f,  0.0f, 0.05f, -38.0f, 0.18f, 0.24f },
+            { "Monster Sub",      0.50f, 18.0f, VocoderEffect::SubBass,   0.62f, 0.45f, 0.55f, -5.0f, -4.5f, 0.28f, -40.0f, 0.32f, 0.15f },
+        };
+
+        bool isOwnedByRig(const te::Plugin& p)
+        {
+            return Pedalboard::owns(p) || (bool) p.state["kushVocalStrip"];
+        }
+
+        EffectPlugin* vocalStage(AudioEngine& engine, int track, const char* xmlType)
+        {
+            if (auto* lane = engine.getAudioTrack(track))
+                for (auto* p : lane->pluginList)
+                    if ((bool) p->state["kushVocalStrip"] && p->getPluginType() == xmlType)
+                        return dynamic_cast<EffectPlugin*>(p);
+            return nullptr;
+        }
+
+        void removeVocalStrip(AudioEngine& engine, int track)
+        {
+            auto* lane = engine.getAudioTrack(track);
+            if (!lane) return;
+            std::vector<te::Plugin*> doomed;
+            for (auto* p : lane->pluginList)
+                if ((bool) p->state["kushVocalStrip"])
+                    doomed.push_back(p);
+            for (auto* p : doomed)
+                p->deleteFromParent();
+        }
+
+        int pitchCorrectScaleFor(const Scales::Key& key)
+        {
+            // PitchCorrectEffect::scaleNames(): 0=Chromatic, 1=Major, 2=Minor, 3=Pentatonic Major, 4=Pentatonic Minor...
+            const juce::String name(Scales::all[(size_t) juce::jlimit(0, (int) Scales::all.size() - 1, key.scale)].name);
+            if (name.containsIgnoreCase("Major")) return 1;
+            return 2; // Minor fits Aeolian, Dorian, Phrygian, Harmonic Minor cleanly
+        }
+
+        void syncKeyEffects(AudioEngine& engine, int track, const Scales::Key& key)
+        {
+            auto* lane = engine.getAudioTrack(track);
+            if (!lane) return;
+            const int pcScale = pitchCorrectScaleFor(key);
+            const bool isMinor = (pcScale != 1);
+            for (auto* p : lane->pluginList)
+            {
+                if (auto* pc = dynamic_cast<PitchCorrectEffect*>(p))
+                {
+                    if (pc->key)   pc->key->setParameter((float) key.root, juce::dontSendNotification);
+                    if (pc->scale) pc->scale->setParameter((float) pcScale, juce::dontSendNotification);
+                }
+                else if (auto* voc = dynamic_cast<VocoderEffect*>(p))
+                {
+                    if (voc->key)        voc->key->setParameter((float) key.root, juce::dontSendNotification);
+                    if (voc->minorScale) voc->minorScale->setParameter(isMinor ? 1.0f : 0.0f, juce::dontSendNotification);
+                }
+            }
+        }
     }
 
     Session::Session() { newSong(); }
@@ -130,6 +213,8 @@ namespace Kush
             if (!track.drums && (everything || changedSound || rendered.concertA != groove.concertA))
                 if (auto* instrument = engine.getInstrument(t))
                     setControl(*instrument, "concertA", (float) groove.concertA);
+            if (everything || changedSound || !(rendered.sceneKey(scene) == groove.sceneKey(scene)))
+                syncKeyEffects(engine, t, groove.sceneKey(scene));
         }
 
         // Each track is named after what plays in it. A second track with the same instrument gets a number.
@@ -592,12 +677,79 @@ namespace Kush
         });
     }
 
+    juce::StringArray Session::looperPresets(LooperRig rig)
+    {
+        switch (rig)
+        {
+            case LooperRig::Guitar: return Pedalboard::presets(Pedalboard::Kind::Guitar);
+            case LooperRig::Bass:   return Pedalboard::presets(Pedalboard::Kind::Bass);
+            case LooperRig::Vocal:
+            {
+                juce::StringArray names;
+                for (const auto& p : kVocalPresets) names.add(p.name);
+                return names;
+            }
+            case LooperRig::Clean:
+            default: return {};
+        }
+    }
+
+    int Session::looperPresetIndex(int track) const
+    {
+        const auto& ts = groove.tracks[(size_t) juce::jlimit(0, kTracks - 1, track)];
+        const auto list = looperPresets(ts.looperRig());
+        const int idx = list.indexOf(ts.looperPreset());
+        return idx >= 0 ? idx : 0;
+    }
+
+    void Session::setLooperRig(int track, LooperRig rig)
+    {
+        if (!juce::isPositiveAndBelow(track, kTracks)) return;
+        const auto presets = looperPresets(rig);
+        juce::String soundName = "Looper";
+        if (rig == LooperRig::Guitar) soundName = "Guitar: " + (presets.isEmpty() ? juce::String("Rock / Porch Light Clean") : presets[0]);
+        else if (rig == LooperRig::Bass) soundName = "Bass: " + (presets.isEmpty() ? juce::String("Rock / Pocket Fingerstyle") : presets[0]);
+        else if (rig == LooperRig::Vocal) soundName = "Vocal: " + (presets.isEmpty() ? juce::String("Studio Clean") : presets[0]);
+        edit([&](Groove& g)
+        {
+            g.switchModule(track, Module::Looper);
+            g.tracks[(size_t) track].sound = soundName;
+        });
+    }
+
+    void Session::setLooperPreset(int track, int presetIndex)
+    {
+        if (!juce::isPositiveAndBelow(track, kTracks)) return;
+        const auto rig = looperRig(track);
+        const auto presets = looperPresets(rig);
+        if (presets.isEmpty()) return;
+        const int idx = ((presetIndex % presets.size()) + presets.size()) % presets.size();
+        const juce::String prefix = rig == LooperRig::Guitar ? "Guitar: " : rig == LooperRig::Bass ? "Bass: " : "Vocal: ";
+        edit([&](Groove& g)
+        {
+            g.tracks[(size_t) track].sound = prefix + presets[idx];
+        });
+    }
+
+    void Session::stepLooperPreset(int track, int direction)
+    {
+        setLooperPreset(track, looperPresetIndex(track) + direction);
+    }
+
     juce::String Session::instrumentName(int track) const
     {
         const auto& wanted = groove.tracks[(size_t) track];
         switch (wanted.module())
         {
-            case Module::Looper: return "Looper";
+            case Module::Looper:
+                switch (wanted.looperRig())
+                {
+                    case LooperRig::Guitar: return "Guitar";
+                    case LooperRig::Bass:   return "Bass";
+                    case LooperRig::Vocal:  return "Vocal";
+                    case LooperRig::Clean:  return "Looper";
+                }
+                return "Looper";
             case Module::Slicer: return "Slicer";
             case Module::Instrument:
             case Module::Drums: break;
@@ -612,10 +764,95 @@ namespace Kush
         auto& wanted = groove.tracks[(size_t) track];
         if (wanted.module() == Module::Looper)
         {
+            const auto rig = wanted.looperRig();
             engine.removeInstrument(track);
+            if (rig == LooperRig::Guitar || rig == LooperRig::Bass)
+            {
+                removeVocalStrip(engine, track);
+                engine.setTrackMidi(track, false);
+                const auto kind = rig == LooperRig::Guitar ? Pedalboard::Kind::Guitar : Pedalboard::Kind::Bass;
+                if (Pedalboard::configure(engine, track, kind))
+                    Pedalboard::recall(engine, track, looperPresetIndex(track));
+            }
+            else if (rig == LooperRig::Vocal)
+            {
+                if (Pedalboard::kind(engine, track) != Pedalboard::Kind::None)
+                    Pedalboard::remove(engine, track);
+                engine.setTrackMidi(track, false);
+                const auto ensureVocal = [&](const char* type) -> EffectPlugin*
+                {
+                    if (auto* existing = vocalStage(engine, track, type))
+                        return existing;
+                    auto& editRef = *engine.getEdit();
+                    juce::ValueTree state(te::IDs::PLUGIN);
+                    state.setProperty(te::IDs::type, type, nullptr);
+                    state.setProperty("kushVocalStrip", true, nullptr);
+                    if (auto ptr = editRef.getPluginCache().createNewPlugin(state))
+                    {
+                        if (auto* fx = dynamic_cast<EffectPlugin*>(ptr.get()))
+                        {
+                            fx->setTempo(engine.bpm.load());
+                            auto* lane = engine.getAudioTrack(track);
+                            lane->pluginList.insertPlugin(ptr, 0, nullptr);
+                            return fx;
+                        }
+                    }
+                    return nullptr;
+                };
+                // Insert in reverse order at index 0 so signal flows: Gate -> PitchCorrect -> Vocoder -> Pitch -> Doubler
+                auto* dbl  = ensureVocal(DoublerEffect::xmlTypeName);
+                auto* pit  = ensureVocal(PitchEffect::xmlTypeName);
+                auto* voc  = ensureVocal(VocoderEffect::xmlTypeName);
+                auto* autoP = ensureVocal(PitchCorrectEffect::xmlTypeName);
+                auto* gate = ensureVocal(GateEffect::xmlTypeName);
+
+                const auto& vp = kVocalPresets[(size_t) juce::jlimit(0, (int) std::size(kVocalPresets) - 1, looperPresetIndex(track))];
+                if (gate)
+                {
+                    setControl(*gate, "threshold", vp.gateThresh);
+                    setControl(*gate, "floor", -36.0f);
+                }
+                if (autoP)
+                {
+                    setControl(*autoP, "amount", vp.autoAmt);
+                    setControl(*autoP, "speed", vp.autoSpeed);
+                }
+                if (voc)
+                {
+                    setControl(*voc, "mode", (float) vp.airaMode);
+                    setControl(*voc, "mix", vp.airaMix);
+                    setControl(*voc, "tone", vp.airaTone);
+                    setControl(*voc, "character", vp.airaChar);
+                }
+                if (pit)
+                {
+                    setControl(*pit, "pitch", vp.pitchSt);
+                    setControl(*pit, "formant", vp.formantSt);
+                    setControl(*pit, "mix", (std::abs(vp.pitchSt) > 0.1f || std::abs(vp.formantSt) > 0.1f) ? 1.0f : 0.0f);
+                }
+                if (dbl)
+                {
+                    setControl(*dbl, "mix", vp.doublerMix);
+                }
+                mixer(track).sendLevels[(size_t) kReverbBus] = vp.reverbSend;
+                mixer(track).sendLevels[(size_t) kEchoBus]   = vp.echoSend;
+                syncKeyEffects(engine, track, groove.sceneKey(scene));
+            }
+            else
+            {
+                if (Pedalboard::kind(engine, track) != Pedalboard::Kind::None)
+                    Pedalboard::remove(engine, track);
+                removeVocalStrip(engine, track);
+            }
             appliedSounds[(size_t) track] = wanted.sound;
             return;
         }
+        // Switching back to a MIDI/instrument/drum track: clear any Pedalboard or Vocal strip cleanly
+        if (Pedalboard::kind(engine, track) != Pedalboard::Kind::None)
+            Pedalboard::remove(engine, track);
+        removeVocalStrip(engine, track);
+        if (!engine.isTrackMidi(track))
+            engine.setTrackMidi(track, true);
         const auto* sound = findSound(wanted.sound);
         if (sound == nullptr)   // from a newer Kush
             sound = findSound(wanted.drums ? "Warehouse Kit" : "Acid Drip");
@@ -672,7 +909,7 @@ namespace Kush
     EffectPlugin* Session::insert(int track, const char* type) const
     {
         for (auto* p : engine.getInserts(track))
-            if (p->getPluginType() == type)
+            if (!isOwnedByRig(*p) && p->getPluginType() == type)
                 return dynamic_cast<EffectPlugin*>(p);
         return nullptr;
     }
@@ -827,6 +1064,81 @@ namespace Kush
                 add("Volume", keys->volume);
             }
         }
+        else if (groove.tracks[(size_t) track].module() == Module::Looper)
+        {
+            const auto rig = looperRig(track);
+            if (rig == LooperRig::Guitar || rig == LooperRig::Bass)
+            {
+                const auto chain = Pedalboard::pedals(engine, track);
+                const auto addPedal = [&](const char* label, EffectPlugin* fx, const char* paramId)
+                {
+                    if (!fx) return;
+                    if (auto* p = fx->getAutomatableParameterByID(paramId).get())
+                        add(label, p);
+                };
+                addPedal("Wah",        chain[0], "mix");
+                addPedal("Comp",       chain[1], "ratio");
+                addPedal("Drive",      chain[2], "drive");
+                addPedal("Tone",       chain[2], "tone");
+                addPedal("Mod",        chain[3], "mix");
+                addPedal("Delay",      chain[4], "mix");
+                addPedal(rig == LooperRig::Bass ? "Limit" : "Amp verb", chain[5], rig == LooperRig::Bass ? "gain" : "mix");
+                if (deep)
+                {
+                    if (auto* g = Pedalboard::gate(engine, track))
+                        addPedal("Noise gate", g, "threshold");
+                    addPedal("Amp model", chain[2], "model");
+                    addPedal("Mod type",  chain[3], "mode");
+                    addPedal("Delay fb",  chain[4], "feedback");
+                    if (auto* cab = Pedalboard::cabinet(engine, track))
+                        addPedal("Cabinet", cab, "cab");
+                }
+            }
+            else if (rig == LooperRig::Vocal)
+            {
+                const auto addVocal = [&](const char* label, const char* xml, const char* paramId)
+                {
+                    if (auto* fx = vocalStage(engine, track, xml))
+                        if (auto* p = fx->getAutomatableParameterByID(paramId).get())
+                            add(label, p);
+                };
+                addVocal("Auto-Correct", PitchCorrectEffect::xmlTypeName, "amount");
+                addVocal("Snap speed",   PitchCorrectEffect::xmlTypeName, "speed");
+                addVocal("AIRA mode",    VocoderEffect::xmlTypeName,      "mode");
+                addVocal("AIRA mix",     VocoderEffect::xmlTypeName,      "mix");
+                addVocal("AIRA tone",    VocoderEffect::xmlTypeName,      "tone");
+                addVocal("AIRA grit",    VocoderEffect::xmlTypeName,      "character");
+                addVocal("Pitch",        PitchEffect::xmlTypeName,        "pitch");
+                if (!macros.empty() && macros.back().name == "Pitch")
+                {
+                    auto* fx = vocalStage(engine, track, PitchEffect::xmlTypeName);
+                    auto inner = macros.back().set;
+                    macros.back().set = [fx, inner](float v)
+                    {
+                        inner(v);
+                        if (fx && std::abs(v - 0.5f) > 0.01f) setControl(*fx, "mix", 1.0f);
+                    };
+                }
+                addVocal("Formant",      PitchEffect::xmlTypeName,        "formant");
+                if (!macros.empty() && macros.back().name == "Formant")
+                {
+                    auto* fx = vocalStage(engine, track, PitchEffect::xmlTypeName);
+                    auto inner = macros.back().set;
+                    macros.back().set = [fx, inner](float v)
+                    {
+                        inner(v);
+                        if (fx && std::abs(v - 0.5f) > 0.01f) setControl(*fx, "mix", 1.0f);
+                    };
+                }
+                addVocal("Doubler",      DoublerEffect::xmlTypeName,      "mix");
+                if (deep)
+                {
+                    addVocal("Noise gate", GateEffect::xmlTypeName,    "threshold");
+                    addVocal("Pitch mix",  PitchEffect::xmlTypeName,   "mix");
+                    addVocal("Wide voice", DoublerEffect::xmlTypeName, "width");
+                }
+            }
+        }
 
         // Effects that do nothing at zero are switched off there, so they cost nothing.
         const auto amount = [&](const char* name, const char* type, std::function<void(EffectPlugin&, float)> apply)
@@ -960,6 +1272,299 @@ namespace Kush
 
     void Session::toggleMute(int track) { mixer(track).mute = !mixer(track).mute.load(); changed(); }
     void Session::toggleSolo(int track) { mixer(track).solo = !mixer(track).solo.load(); changed(); }
+
+    //==============================================================================
+    float Session::getSend(int track, int bus) const
+    {
+        if (!juce::isPositiveAndBelow(track, kTracks) || !juce::isPositiveAndBelow(bus, AudioEngine::kStereoBusCount))
+            return 0.0f;
+        return const_cast<AudioEngine&>(engine).getTrack(track).sendLevels[(size_t) bus].load();
+    }
+
+    void Session::setSend(int track, int bus, float amount)
+    {
+        if (!juce::isPositiveAndBelow(track, kTracks) || !juce::isPositiveAndBelow(bus, AudioEngine::kStereoBusCount))
+            return;
+        engine.getTrack(track).sendLevels[(size_t) bus].store(juce::jlimit(0.0f, 1.0f, amount));
+        changed();
+    }
+
+    const std::vector<Session::MixFxChoice>& Session::mixFxChoices()
+    {
+        static const std::vector<MixFxChoice> choices {
+            { "Drive",    DriveEffect::xmlTypeName,        "Warm crunchy tube overdrive" },
+            { "Duck",     CompressorEffect::xmlTypeName,   "Pumps out of the kick drum's way" },
+            { "Chorus",   ChorusEffect::xmlTypeName,       "Lush vintage stereo swirl" },
+            { "Filter",   FilterEffect::xmlTypeName,       "Sweeping resonant filter + LFO" },
+            { "Wah",      EnvelopeFilter::xmlTypeName,     "Funky touch-sensitive auto-wah" },
+            { "Echo",     DelayEffect::xmlTypeName,        "Beat-synced bouncing stereo delay" },
+            { "Reverb",   ReverbEffect::xmlTypeName,       "Spacious room & shimmering hall" },
+            { "Spring",   SpringReverb::xmlTypeName,       "Dubby vintage spring reverb tank" },
+            { "AutoPan",  AutoPanEffect::xmlTypeName,      "Rhythmic left-to-right stereo sway" },
+            { "Doubler",  DoublerEffect::xmlTypeName,      "Wide double-tracked stereo thickness" },
+            { "Vocoder",  VocoderEffect::xmlTypeName,      "AIRA-style 12-band synth vocoder" },
+            { "AutoTune", PitchCorrectEffect::xmlTypeName, "Key-locked vocal pitch correction" },
+            { "Pitch",    PitchEffect::xmlTypeName,        "Octave & formant pitch shifter" },
+            { "Punch",    TransientShaper::xmlTypeName,    "Adds extra snap & attack punch" },
+        };
+        return choices;
+    }
+
+    namespace
+    {
+        std::vector<te::Plugin*> userInserts(const AudioEngine& engine, int track)
+        {
+            std::vector<te::Plugin*> out;
+            for (auto* p : engine.getInserts(track))
+                if (!isOwnedByRig(*p))
+                    out.push_back(p);
+            return out;
+        }
+
+        const Session::MixFxChoice* findFxChoice(const juce::String& xmlType)
+        {
+            for (const auto& c : Session::mixFxChoices())
+                if (xmlType == c.xmlType)
+                    return &c;
+            return nullptr;
+        }
+
+        void applyMixFxAmount(AudioEngine& engine, int track, EffectPlugin& fx, float v)
+        {
+            v = juce::jlimit(0.0f, 1.0f, v);
+            fx.state.setProperty("kushAmount", v, nullptr);
+            const auto type = fx.getPluginType();
+            if (type == DriveEffect::xmlTypeName)
+            {
+                setChoice(fx, "model", "Tube");
+                setChoice(fx, "cab", "Off");
+                setControl(fx, "drive", 6.0f + 30.0f * v);
+                setControl(fx, "level", -4.0f - 14.0f * v);
+                setControl(fx, "mix", juce::jmin(1.0f, v * 2.0f));
+            }
+            else if (type == CompressorEffect::xmlTypeName)
+            {
+                auto& comp = static_cast<CompressorEffect&>(fx);
+                if (track != 0 && comp.getKeySource() != engine.getAudioTrack(0))
+                    comp.setKeySource(engine.getAudioTrack(0));
+                setControl(fx, "threshold", -34.0f);
+                setControl(fx, "ratio", 8.0f);
+                setControl(fx, "attack", 1.0f);
+                setControl(fx, "release", 180.0f);
+                setControl(fx, "keyFilter", 20.0f);
+                setControl(fx, "mix", v);
+            }
+            else if (type == ChorusEffect::xmlTypeName)
+            {
+                setControl(fx, "mix", v);
+                setControl(fx, "depth", 0.35f + 0.55f * v);
+            }
+            else if (type == FilterEffect::xmlTypeName)
+            {
+                setControl(fx, "cutoff", 160.0f * std::pow(45.0f, 1.0f - v * 0.85f));
+                setControl(fx, "resonance", 0.15f + 0.55f * v);
+                setControl(fx, "lfoDepth", v * 1.8f);
+                setControl(fx, "mix", juce::jmin(1.0f, 0.25f + v * 0.75f));
+            }
+            else if (type == EnvelopeFilter::xmlTypeName)
+            {
+                setControl(fx, "mix", v);
+                setControl(fx, "sweep", 2.0f + 3.5f * v);
+            }
+            else if (type == DelayEffect::xmlTypeName)
+            {
+                setControl(fx, "sync", 1.0f);
+                setChoice(fx, "division", "1/8 D");
+                setControl(fx, "pingPong", 1.0f);
+                setControl(fx, "feedback", 0.22f + 0.45f * v);
+                setControl(fx, "mix", v * 0.85f);
+            }
+            else if (type == ReverbEffect::xmlTypeName)
+            {
+                setControl(fx, "decay", 1.4f + 4.5f * v);
+                setControl(fx, "shimmer", v * 0.35f);
+                setControl(fx, "mix", v * 0.85f);
+            }
+            else if (type == SpringReverb::xmlTypeName)
+            {
+                setControl(fx, "decay", 0.35f + 0.55f * v);
+                setControl(fx, "wet", v);
+                setControl(fx, "dry", 1.0f);
+            }
+            else if (type == AutoPanEffect::xmlTypeName)
+            {
+                setControl(fx, "sync", 1.0f);
+                setChoice(fx, "division", "1/2");
+                setControl(fx, "depth", v);
+            }
+            else if (type == DoublerEffect::xmlTypeName)
+            {
+                setControl(fx, "mix", v);
+                setControl(fx, "width", 0.55f + 0.45f * v);
+            }
+            else if (type == VocoderEffect::xmlTypeName)
+            {
+                setControl(fx, "mix", v);
+                setControl(fx, "tone", 0.5f + 0.45f * v);
+            }
+            else if (type == PitchCorrectEffect::xmlTypeName)
+            {
+                setControl(fx, "amount", v);
+                setControl(fx, "speed", 65.0f * (1.0f - v * 0.92f));
+            }
+            else if (type == PitchEffect::xmlTypeName)
+            {
+                setControl(fx, "pitch", 12.0f);
+                setControl(fx, "mix", v * 0.75f);
+            }
+            else if (type == TransientShaper::xmlTypeName)
+            {
+                setControl(fx, "attack", v * 12.0f);
+                setControl(fx, "sustain", -v * 4.0f);
+            }
+            else if (auto* mix = fx.getAutomatableParameterByID("mix").get())
+            {
+                setNormalised(mix, v);
+            }
+        }
+
+        float readMixFxAmount(EffectPlugin& fx)
+        {
+            if (fx.state.hasProperty("kushAmount"))
+                return juce::jlimit(0.0f, 1.0f, (float) fx.state.getProperty("kushAmount", 0.5f));
+            const auto type = fx.getPluginType();
+            if (type == SpringReverb::xmlTypeName)
+                if (auto* wet = fx.getAutomatableParameterByID("wet").get())
+                    return normalised(wet);
+            if (type == AutoPanEffect::xmlTypeName)
+                if (auto* d = fx.getAutomatableParameterByID("depth").get())
+                    return normalised(d);
+            if (type == TransientShaper::xmlTypeName)
+                if (auto* a = fx.getAutomatableParameterByID("attack").get())
+                    return juce::jlimit(0.0f, 1.0f, a->getCurrentValue() / 12.0f);
+            if (type == PitchCorrectEffect::xmlTypeName)
+                if (auto* a = fx.getAutomatableParameterByID("amount").get())
+                    return normalised(a);
+            if (auto* mix = fx.getAutomatableParameterByID("mix").get())
+                return normalised(mix);
+            return 0.5f;
+        }
+    }
+
+    Session::MixFxSlot Session::getMixFxSlot(int track, int slot) const
+    {
+        MixFxSlot out;
+        if (!juce::isPositiveAndBelow(track, kTracks) || !juce::isPositiveAndBelow(slot, kMixFxSlots))
+            return out;
+        const auto inserts = userInserts(engine, track);
+        if (slot >= (int) inserts.size())
+            return out;
+        if (auto* fx = dynamic_cast<EffectPlugin*>(inserts[(size_t) slot]))
+        {
+            out.xmlType = fx->getPluginType();
+            if (const auto* choice = findFxChoice(out.xmlType))
+            {
+                out.name = choice->name;
+                out.hint = choice->hint;
+            }
+            else
+            {
+                out.name = fx->getName();
+                out.hint = "Insert effect";
+            }
+            out.enabled = fx->isEnabled();
+            out.amount = readMixFxAmount(*fx);
+            out.valueText = out.enabled ? percent(out.amount) : juce::String("Bypass");
+        }
+        return out;
+    }
+
+    void Session::setMixFxSlotType(int track, int slot, const juce::String& xmlType)
+    {
+        if (!juce::isPositiveAndBelow(track, kTracks) || !juce::isPositiveAndBelow(slot, kMixFxSlots))
+            return;
+        auto inserts = userInserts(engine, track);
+        if (slot < (int) inserts.size())
+            engine.removeInsert(*inserts[(size_t) slot]);
+        if (xmlType.isNotEmpty())
+        {
+            juce::String error;
+            if (auto* added = dynamic_cast<EffectPlugin*>(engine.addEffect(track, xmlType, error)))
+            {
+                applyMixFxAmount(engine, track, *added, 0.5f);
+                added->setEnabled(true);
+                syncKeyEffects(engine, track, groove.sceneKey(scene));
+            }
+        }
+        changed();
+    }
+
+    void Session::cycleMixFxSlot(int track, int slot, int direction)
+    {
+        if (!juce::isPositiveAndBelow(track, kTracks) || !juce::isPositiveAndBelow(slot, kMixFxSlots))
+            return;
+        const auto& choices = mixFxChoices();
+        const auto current = getMixFxSlot(track, slot);
+        int idx = -1;
+        for (int i = 0; i < (int) choices.size(); ++i)
+            if (current.xmlType == choices[(size_t) i].xmlType)
+                idx = i;
+
+        std::vector<juce::String> usedElsewhere;
+        const auto inserts = userInserts(engine, track);
+        for (int i = 0; i < (int) inserts.size(); ++i)
+            if (i != slot)
+                usedElsewhere.push_back(inserts[(size_t) i]->getPluginType());
+
+        const int total = (int) choices.size();
+        const int step = direction >= 0 ? 1 : -1;
+        for (int attempt = 0; attempt < total; ++attempt)
+        {
+            idx = (idx + step + total) % total;
+            const juce::String candidate = choices[(size_t) idx].xmlType;
+            if (track == 0 && candidate == CompressorEffect::xmlTypeName)
+                continue;
+            if (std::find(usedElsewhere.begin(), usedElsewhere.end(), candidate) == usedElsewhere.end())
+            {
+                setMixFxSlotType(track, slot, candidate);
+                return;
+            }
+        }
+    }
+
+    void Session::setMixFxSlotAmount(int track, int slot, float amount)
+    {
+        if (!juce::isPositiveAndBelow(track, kTracks) || !juce::isPositiveAndBelow(slot, kMixFxSlots))
+            return;
+        const auto inserts = userInserts(engine, track);
+        if (slot >= (int) inserts.size())
+            return;
+        if (auto* fx = dynamic_cast<EffectPlugin*>(inserts[(size_t) slot]))
+        {
+            applyMixFxAmount(engine, track, *fx, amount);
+            fx->setEnabled(amount >= 0.005f);
+            changed();
+        }
+    }
+
+    void Session::toggleMixFxSlot(int track, int slot)
+    {
+        if (!juce::isPositiveAndBelow(track, kTracks) || !juce::isPositiveAndBelow(slot, kMixFxSlots))
+            return;
+        const auto inserts = userInserts(engine, track);
+        if (slot >= (int) inserts.size())
+            return;
+        if (auto* fx = dynamic_cast<EffectPlugin*>(inserts[(size_t) slot]))
+        {
+            fx->setEnabled(!fx->isEnabled());
+            changed();
+        }
+    }
+
+    void Session::clearMixFxSlot(int track, int slot)
+    {
+        setMixFxSlotType(track, slot, {});
+    }
 
     //==============================================================================
     void Session::setUpTracks()

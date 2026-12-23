@@ -962,11 +962,31 @@ namespace Kush
             g.fillPath(bolt);
         }
 
-        inline void trackRole(juce::Graphics& g, Area box, int track, juce::Colour colour)
+        inline void trackRole(juce::Graphics& g, Area box, int track, juce::Colour colour, LooperRig rig = LooperRig::Clean)
         {
             const auto c = box.getCentre();
             const float r = juce::jmin(box.getWidth(), box.getHeight()) * 0.42f;
             g.setColour(colour);
+            if (rig == LooperRig::Guitar || rig == LooperRig::Bass)
+            {
+                // Tilted electric guitar / bass silhouette (body + neck + headstock)
+                g.fillEllipse(c.x - r * 0.92f, c.y - r * 0.02f, r * 1.15f, r * 1.0f);
+                g.drawLine(c.x - r * 0.2f, c.y + r * 0.2f, c.x + r * 0.85f, c.y - r * 0.82f, rig == LooperRig::Bass ? 2.5f : 2.0f);
+                g.fillRoundedRectangle(c.x + r * 0.62f, c.y - r * 0.98f, r * 0.42f, r * 0.28f, 1.2f);
+                return;
+            }
+            if (rig == LooperRig::Vocal)
+            {
+                // Studio vocal microphone capsule + stand cradle
+                g.fillRoundedRectangle(c.x - r * 0.44f, c.y - r * 0.95f, r * 0.88f, r * 1.18f, r * 0.42f);
+                juce::Path cradle;
+                cradle.addCentredArc(c.x, c.y - r * 0.14f, r * 0.72f, r * 0.68f, 0.0f,
+                                     juce::MathConstants<float>::halfPi, juce::MathConstants<float>::pi * 1.5f, true);
+                g.strokePath(cradle, juce::PathStrokeType(1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                g.drawLine(c.x, c.y + r * 0.54f, c.x, c.y + r * 0.95f, 1.8f);
+                g.drawLine(c.x - r * 0.48f, c.y + r * 0.95f, c.x + r * 0.48f, c.y + r * 0.95f, 1.8f);
+                return;
+            }
             switch (track)
             {
                 case 0: // Drums: 2x2 pad grid

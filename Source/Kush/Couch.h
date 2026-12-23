@@ -2,6 +2,7 @@
 
 #include "Gamepad.h"
 #include "Breaks.h"
+#include "Onboarding.h"
 #include "Session.h"
 
 namespace Kush
@@ -49,8 +50,15 @@ namespace Kush
         juce::String midiName;
         std::function<void(int)> selectMidi;
         std::function<void()> pairMidi, audioSettings, loadAudio;
-        /** The looper screen is showing: opened for one scene, or a looper track's Steps, Jam or Sound page. */
-        bool loopPage() const { return (looperOpen && isLooper()) || (isLooper() && currentPage != Page::Scenes && currentPage != Page::Mix && currentPage != Page::Auto); }
+        /** True when this track is a Looper with a Guitar, Bass, or Vocal rig that shapes sound on the Sound page. */
+        bool hasLooperRigControls() const { return isLooper() && session.looperRig(currentTrack) != LooperRig::Clean; }
+        /** The looper screen is showing: opened for one scene, or a looper track's Steps, Jam or Clean Sound page. */
+        bool loopPage() const
+        {
+            return (looperOpen && isLooper())
+                || (isLooper() && currentPage != Page::Scenes && currentPage != Page::Mix && currentPage != Page::Auto
+                    && !(currentPage == Page::Sound && hasLooperRigControls()));
+        }
         int targetScene() const
         {
             if (looperOpen) return looperScene;
@@ -63,6 +71,12 @@ namespace Kush
         bool isRecording() const { return recording; }
         // Sound page: row 0 is the sound itself, then the macros
         int soundRow() const { return macroRow; }
+        // Mix page: sends & insert FX rack drawer per track
+        bool isMixRackOpen() const { return mixRack; }
+        int mixRackCursor() const { return mixRackRow; }
+        void openMixRack(int row = 0) { mixRack = true; mixRackRow = juce::jlimit(0, 1 + Session::kMixFxSlots, row); }
+        void closeMixRack() { mixRack = false; }
+
         // Auto page: the sticks move controls of the selected track, and can record the moves into the scene.
         static constexpr int kAxes = 4;   // left stick across, left up and down, right across, right up and down
         static const char* axisName(int axis);
@@ -83,11 +97,19 @@ namespace Kush
         int theme() const { return themeIndex; }
         int visualMode() const { return visualModeIndex; }
         float visualIntensity() const { return visualModeIndex == 0 ? 0.0f : visualModeIndex == 1 ? 1.0f : 1.55f; }
-        /** Goblin Mode is the advanced one: every control. Wizard Mode (the default) keeps things simple. */
+        /** Wizard Mode is the deep pro studio mode (every control). Goblin Mode (the default) keeps couch jamming fun & immediate. */
         bool isAdvanced() const { return advanced; }
-        /** Whether the simple mode's wizard is on show: the look and name, not the controls. */
-        bool isWizard() const { return !advanced; }
+        /** True when Wizard Mode (deep pro mastery) is active; false when Goblin Mode (default casual couch fun) is active. */
+        bool isWizard() const { return advanced; }
+        bool isGoblin() const { return !advanced; }
         void toggleMode();
+
+        // Gamified interactive onboarding ("Goblin Quest") — skippable and replayable anytime
+        const GoblinQuest& onboarding() const { return quest; }
+        bool isQuestVisible() const { return quest.isVisible(); }
+        void startQuest();
+        void skipQuest();
+        static constexpr const char* kManualUrl = "https://nicholaspratt.github.io/kush/";
 
         // Menu
         bool isBreak() const { return session.getGroove().tracks[(size_t) currentTrack].sound.startsWith("Break "); }
@@ -170,6 +192,8 @@ namespace Kush
         int currentTrack = 0, sceneColumn = 0, step = 0, drumRow = 0, macroRow = 0, octave = 0;
         std::array<int, kTracks> pitches {};
         bool header = false, voices = false, copiedDrums = false, lengthMoved = false;
+        bool mixRack = false, mixPanned = false, mixArmedRack = false;
+        int mixRackRow = 0;
         static constexpr int voiceColumns = 5;
         int recordBars = 1;
         bool advanced = false;
@@ -195,6 +219,8 @@ namespace Kush
         std::optional<Pattern> clipboard;
 
         std::array<bool, kButtons> down {};
+        GoblinQuest quest;
+        void notifyQuest(bool completed);
         // Auto page
         std::array<std::array<juce::String, kAxes>, kTracks> chosenAxes {};
         int autoCursor = 0;

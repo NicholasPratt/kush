@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kush — Couch Groovebox Manual</title>
+  <style>
+    :root {
+      --bg: #0d0a14;
+      --panel: #1a1526;
+      --cell: #2c2440;
+      --text: #f4effc;
+      --dim: #b4aaca;
+      --leaf: #8be78b;
+      --goblin: #7cff3b;
+      --wizard: #9f78ff;
+      --cyan: #4df0ff;
+      --gold: #ffdf59;
+      --record: #ff5d62;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: radial-gradient(circle at 12% 8%, rgba(139,231,139,0.12), transparent 36%),
+                  radial-gradient(circle at 88% 85%, rgba(159,120,255,0.16), transparent 40%),
+                  var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    a { color: var(--leaf); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    nav {
+      position: sticky; top: 0; z-index: 20;
+      backdrop-filter: blur(14px);
+      background: rgba(13,10,20,0.88);
+      border-bottom: 1px solid rgba(255,255,255,0.08);
+      padding: 12px 24px;
+      display: flex; flex-wrap: wrap; align-items: center; gap: 18px;
+      justify-content: space-between;
+    }
+    .brand { font-weight: 800; font-size: 1.25rem; letter-spacing: 0.08em; color: var(--leaf); }
+    .nav-links { display: flex; flex-wrap: wrap; gap: 16px; font-size: 0.94rem; font-weight: 600; }
+    .nav-links a { color: var(--dim); }
+    .nav-links a:hover { color: var(--text); }
+    main { max-width: 1080px; margin: 0 auto; padding: 36px 22px 84px; }
+    .hero {
+      background: linear-gradient(135deg, rgba(26,21,38,0.95), rgba(38,24,64,0.85));
+      border: 1px solid rgba(139,231,139,0.35);
+      border-radius: 22px;
+      padding: 36px;
+      margin-bottom: 36px;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.45);
+    }
+    .hero h1 { margin: 0 0 10px; font-size: clamp(2rem, 4vw, 3rem); line-height: 1.1; }
+    .hero p { font-size: 1.12rem; color: var(--dim); max-width: 720px; margin: 0 0 22px; }
+    .pill-row { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 24px; }
+    .pill {
+      display: inline-block; padding: 6px 14px; border-radius: 999px;
+      font-size: 0.85rem; font-weight: 700; letter-spacing: 0.03em;
+      background: rgba(139,231,139,0.16); color: var(--leaf);
+      border: 1px solid rgba(139,231,139,0.35);
+    }
+    .pill.wiz { background: rgba(159,120,255,0.18); color: #cbb2ff; border-color: rgba(159,120,255,0.4); }
+    .pill.cyan { background: rgba(77,240,255,0.14); color: var(--cyan); border-color: rgba(77,240,255,0.35); }
+    section { margin-top: 48px; scroll-margin-top: 76px; }
+    h2 { font-size: 1.75rem; margin: 0 0 14px; color: var(--text); border-bottom: 1px solid rgba(255,255,255,0.09); padding-bottom: 8px; }
+    h3 { font-size: 1.18rem; margin: 18px 0 8px; color: var(--leaf); }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 16px;
+      padding: 20px;
+    }
+    .card.goblin { border-color: rgba(124,255,59,0.42); background: linear-gradient(180deg, rgba(16,32,20,0.9), var(--panel)); }
+    .card.wizard { border-color: rgba(159,120,255,0.45); background: linear-gradient(180deg, rgba(30,18,54,0.9), var(--panel)); }
+    .shot {
+      width: 100%; border-radius: 14px; border: 1px solid rgba(255,255,255,0.12);
+      box-shadow: 0 14px 34px rgba(0,0,0,0.45); display: block; margin-top: 12px;
+    }
+    kbd {
+      display: inline-block; padding: 2px 8px; border-radius: 7px;
+      background: var(--cell); color: var(--text); font-weight: 700; font-size: 0.86rem;
+      border: 1px solid rgba(255,255,255,0.14);
+    }
+    .btn-a { background: #6fcf5b; color: #120c1d; border-color: transparent; }
+    .btn-b { background: #ef5350; color: #120c1d; border-color: transparent; }
+    .btn-x { background: #4f9dff; color: #120c1d; border-color: transparent; }
+    .btn-y { background: #f2c14b; color: #120c1d; border-color: transparent; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; background: var(--panel); border-radius: 14px; overflow: hidden; }
+    th, td { padding: 12px 14px; text-align: left; border-bottom: 1px solid rgba(255,255,255,0.07); }
+    th { background: rgba(255,255,255,0.04); color: var(--leaf); font-size: 0.9rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    tr:last-child td { border-bottom: none; }
+    ol.quest { counter-reset: q; list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; }
+    ol.quest li {
+      counter-increment: q; background: var(--panel); border-radius: 14px; padding: 16px 18px;
+      border: 1px solid rgba(124,255,59,0.28);
+    }
+    ol.quest li::before {
+      content: "QUEST " counter(q);
+      display: inline-block; font-size: 0.75rem; font-weight: 800; color: #110b1c;
+      background: var(--goblin); padding: 2px 8px; border-radius: 6px; margin-bottom: 6px;
+    }
+    footer { text-align: center; color: var(--dim); margin-top: 64px; font-size: 0.92rem; }
+  </style>
+</head>
+<body>
+  <nav>
+    <div class="brand">KUSH MANUAL</div>
+    <div class="nav-links">
+      <a href="#quickstart">60-Second Start</a>
+      <a href="#modes">Goblin vs Wizard</a>
+      <a href="#controller">Controller Map</a>
+      <a href="#synth">Visual Synth</a>
+      <a href="#rigs">Guitar, Bass &amp; Vocal</a>
+      <a href="#mixer">Mixer &amp; FX Rack</a>
+    </div>
+  </nav>
+
+  <main>
+    <div class="hero">
+      <div class="pill-row">
+        <span class="pill">8 Tracks &times; 8 Scenes</span>
+        <span class="pill">Xbox / PlayStation / Switch Ready</span>
+        <span class="pill wiz">Hachi Audio Engine</span>
+        <span class="pill cyan">Guitar &amp; AIRA Vocal Rigs</span>
+      </div>
+      <h1>Make music from the sofa — zero DAW stress.</h1>
+      <p>
+        Kush is a couch groovebox built for game controllers and powered by Hachi Studio’s real-time audio engine.
+        Pick up a controller, jam in key, sculpt visual synths, plug in a guitar or mic with live pedalboards and
+        Roland AIRA-inspired vocal effects, and mix with real bus sends and insert racks.
+      </p>
+      <div class="grid-2">
+        <img class="shot" src="screenshots/0b-goblin-quest.png" alt="Goblin Quest interactive onboarding" />
+        <img class="shot" src="screenshots/4-sound.png" alt="Graphical synthesizer panel with animated mascot" />
+      </div>
+    </div>
+
+    <section id="quickstart">
+      <h2>Your First 60 Seconds: Goblin Quest</h2>
+      <p>
+        On first launch, <strong>Goblin Quest</strong> guides you through six quick, playful moves while you make a real track.
+        You can click <strong>Skip</strong> at any moment, and replay it anytime from <kbd>Back</kbd> &rarr; <strong>Options</strong> &rarr; <strong>Intro quest</strong>.
+      </p>
+      <ol class="quest">
+        <li><h3>Drop the Beat</h3>Press <kbd>Start</kbd> (or click Play) to fire up your starter groove immediately.</li>
+        <li><h3>Jam In Key</h3>Tap <kbd>RT</kbd> to reach <strong>Jam</strong>, then smash any 3 pads (<kbd class="btn-a">A</kbd> <kbd class="btn-b">B</kbd> <kbd class="btn-x">X</kbd> <kbd class="btn-y">Y</kbd> or D-pad). Every note stays locked to the song’s scale!</li>
+        <li><h3>Roll a Fresh Pattern</h3>Jump to <strong>Steps</strong> and press <kbd class="btn-y">Y</kbd> to roll a brand-new pattern for the selected track—or hold <kbd class="btn-a">A</kbd> to paint hits.</li>
+        <li><h3>Sculpt Your Sound</h3>Head to <strong>Sound</strong>, move <kbd>Left / Right</kbd> on any visual synth card, or sweep the <strong>Right Stick</strong> for an instant cosmic filter!</li>
+        <li><h3>Go HUGE &amp; Add FX</h3>Visit <strong>Mix</strong> and press <kbd class="btn-b">B</kbd> to engage <strong>HUGE</strong>, or tap <kbd class="btn-a">A</kbd> to open the graphical Sends &amp; FX Rack.</li>
+        <li><h3>Flip the Scene</h3>Return to <strong>Scenes</strong> and press <kbd class="btn-a">A</kbd> on Scene 2—or <kbd class="btn-y">Y</kbd> to copy clips across your song!</li>
+      </ol>
+    </section>
+
+    <section id="modes">
+      <h2>Goblin Mode vs. Wizard Mode</h2>
+      <p>
+        Kush cleanly separates relaxed couch play from deep studio control. Switch anytime by clicking the pixel mascot
+        in the header, clicking the Synth mascot stage, or opening <kbd>Back</kbd> &rarr; <strong>Options</strong> &rarr; <strong>Mode</strong>.
+      </p>
+      <div class="grid-2">
+        <div class="card goblin">
+          <h3>Goblin Mode (Default — Couch Fun &amp; Easy)</h3>
+          <ul>
+            <li><strong>Impossible to play wrong notes:</strong> Steps &amp; Jam stay locked to your song’s musical scale.</li>
+            <li><strong>Visual Sound Cards:</strong> Essential controls with live filter curves, envelope diagrams, and plain-English descriptions.</li>
+            <li><strong>Instant Reach-In Depth:</strong> Tap <kbd class="btn-a">A</kbd> on Mix for Sends &amp; FX, or pick Guitar, Bass, and Vocal rigs straight from any track header.</li>
+            <li><strong>Animated Goblin Mascot:</strong> Hollow-log drumming goblin &amp; goggle-wearing synth tinkerer reacting to every beat.</li>
+          </ul>
+        </div>
+        <div class="card wizard">
+          <h3>Wizard Mode (Deep Pro Studio Mastery)</h3>
+          <ul>
+            <li><strong>Full Analog Voice:</strong> Unlocks all 31 deep synth controls (oscillators, PWM, LFO routing, chorus, analog hiss, voice modes).</li>
+            <li><strong>Chromatic &amp; Micro-Edits:</strong> Full 12-semitone piano roll plus <kbd class="btn-x">X</kbd> Note Inspector (velocity, length, shift, beat-one rotation).</li>
+            <li><strong>Custom Stick Automation:</strong> Assign any synth, drum pad, or rig parameter to any stick axis on the <strong>Auto</strong> page.</li>
+            <li><strong>Deep Drum &amp; Slicer Control:</strong> Per-pad choke, attack, sends, transient detection, and 12-bit grit.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="controller">
+      <h2>Xbox-Style Controller Cheat Sheet</h2>
+      <table>
+        <thead>
+          <tr><th>Control</th><th>Everywhere</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><kbd>Start</kbd></td><td>Play / Stop transport</td></tr>
+          <tr><td><kbd>Back</kbd></td><td>Open Menu (Music, Slicer, Audio settings, Options, Song)</td></tr>
+          <tr><td><kbd>LT</kbd> / <kbd>RT</kbd></td><td>Previous / Next Page (Scenes &bull; Steps &bull; Jam &bull; Sound &bull; Mix &bull; Auto)</td></tr>
+          <tr><td><kbd>LB</kbd> / <kbd>RB</kbd></td><td>Previous / Next Track (Tracks 1–8)</td></tr>
+          <tr><td><kbd>D-Pad</kbd> / <kbd>Left Stick</kbd></td><td>Navigate cells, controls, faders, and menus</td></tr>
+          <tr><td><kbd>Right Stick</kbd></td><td>Live cosmic filter sweep (Up/Down = Brightness, Left/Right = Bite)</td></tr>
+          <tr><td><kbd>L3</kbd> / <kbd>R3</kbd></td><td>Undo / Redo (or Record on Jam, Scene/Song toggle on Scenes, Drum Voices on Mix)</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="synth">
+      <h2>Graphical Synthesizer Panels</h2>
+      <p>
+        Every synth engine (<strong>Analog</strong>, <strong>Super Saw</strong>, <strong>Phat Pulse</strong>, <strong>Wub</strong>, <strong>Pocket FM</strong>,
+        <strong>Strings</strong>, <strong>String Machine</strong>, <strong>Karplus</strong>, <strong>Drum Kit</strong>, <strong>Pulse 16</strong>, and <strong>Sampler</strong>)
+        displays a live OLED visualizer and bespoke graphical mini-widgets so you immediately <em>see</em> what you’re sculpting.
+      </p>
+      <div class="grid-2">
+        <img class="shot" src="screenshots/9-wub.png" alt="Wub bass visual synthesizer" />
+        <img class="shot" src="screenshots/27-goblin-sound.png" alt="Super Saw sound panel" />
+      </div>
+    </section>
+
+    <section id="rigs">
+      <h2>Looper Sub-Modules: Guitar, Bass &amp; AIRA Vocal Strip</h2>
+      <p>
+        Because guitar, bass guitar, and vocals are all live audio looping instruments, Kush integrates them directly as
+        <strong>Looper Rigs</strong>. From <strong>Scenes</strong>, move left onto any track header, press <kbd class="btn-a">A</kbd>, and choose
+        <strong>Guitar</strong>, <strong>Bass guitar</strong>, or <strong>Vocal</strong> (or switch <strong>Rig</strong> inside any Looper track).
+        Record up to 4 audio layers per scene—and swap presets even <em>after</em> recording!
+      </p>
+      <div class="grid-3">
+        <div class="card">
+          <h3>Guitar Pedalboard</h3>
+          <p>Hachi Studio’s complete 6-pedal chain (<strong>Wah &rarr; Comp &rarr; Drive &rarr; Mod &rarr; Delay &rarr; Reverb</strong>) plus Noise Gate, modelled Cabinets, Mix EQ, and <strong>55 genre rigs</strong> across 11 styles.</p>
+        </div>
+        <div class="card">
+          <h3>Bass Guitar Pedalboard</h3>
+          <p>Dedicated bass pedal chain with bass-tuned compression, drive blend, bass cabinet modelling, peak limiter, and <strong>55 bass rigs</strong>.</p>
+        </div>
+        <div class="card">
+          <h3>AIRA-Inspired Vocal Strip</h3>
+          <p><strong>Auto-Correct</strong> automatically locked to Kush’s song key &amp; scale, plus a real-time <strong>Roland AIRA-inspired Vocoder</strong> (Vocoder, Robot, Choir, Megaphone, BPM Scatter, Sub Bass), Pitch &amp; Formant shifter, Doubler, and 8 instant vocal presets.</p>
+        </div>
+      </div>
+      <div class="grid-2">
+        <img class="shot" src="screenshots/4b-guitar-pedalboard.png" alt="Hachi Guitar Pedalboard inside Kush" />
+        <img class="shot" src="screenshots/4c-vocal-aira.png" alt="AIRA-inspired Vocal Strip inside Kush" />
+      </div>
+    </section>
+
+    <section id="mixer">
+      <h2>Mixer: Bus Sends &amp; Insert FX Slots</h2>
+      <p>
+        Every one of Kush’s 8 channels shows its <strong>3 Insert FX Slot badges</strong> at the top, tall peak-metering fader,
+        stereo pan rail, and glowing <strong>REV</strong> &amp; <strong>ECH</strong> bus send dials.
+      </p>
+      <ul>
+        <li><kbd>Left / Right</kbd>: Switch channels &bull; <kbd>Up / Down</kbd>: Volume &bull; Hold <kbd class="btn-a">A</kbd> + <kbd>Left / Right</kbd>: Pan</li>
+        <li>Tap <kbd class="btn-a">A</kbd> on any channel to open its graphical <strong>Sends &amp; Effects Rack</strong> powered by 14 Hachi Studio effects (Drive, Duck, Chorus, Filter, Wah, Echo, Reverb, Spring, AutoPan, Doubler, Vocoder, AutoTune, Pitch, Punch).</li>
+        <li>Inside the Rack: <kbd>Up / Down</kbd> picks a Send or FX Slot, <kbd>Left / Right</kbd> dials amount, <kbd class="btn-a">A</kbd> cycles FX, <kbd class="btn-x">X</kbd> bypasses, <kbd class="btn-y">Y</kbd> clears, <kbd>LB / RB</kbd> flips tracks, and <kbd class="btn-b">B</kbd> returns to the mixer.</li>
+      </ul>
+      <div class="grid-2">
+        <img class="shot" src="screenshots/5-mix.png" alt="8-track mixer with sends and FX slots" />
+        <img class="shot" src="screenshots/5b-mix-rack.png" alt="Track Sends and Insert FX Rack" />
+      </div>
+    </section>
+
+    <footer>
+      Built with JUCE, Tracktion Engine, SDL3, and Hachi Studio’s DSP engine &bull;
+      <a href="https://github.com/NicholasPratt/kush">github.com/NicholasPratt/kush</a>
+    </footer>
+  </main>
+</body>
+</html>
