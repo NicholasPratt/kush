@@ -27,6 +27,7 @@ namespace Kush
         bool undo();
         bool redo();
         bool canUndo() const { return !past.empty(); }
+        bool canRedo() const { return !future.empty(); }
 
         // Transport
         bool isPlaying() const { return engine.getState() != AudioEngine::State::Stopped; }
@@ -117,6 +118,9 @@ namespace Kush
             juce::String name = "Empty";
             juce::String xmlType;
             juce::String hint;
+            juce::String presetName;
+            int presetIndex = 0;
+            int presetCount = 0;
             bool enabled = false;
             float amount = 0.0f;
             juce::String valueText;
@@ -124,6 +128,8 @@ namespace Kush
         MixFxSlot getMixFxSlot(int track, int slot) const;
         void setMixFxSlotType(int track, int slot, const juce::String& xmlType);
         void cycleMixFxSlot(int track, int slot, int direction);
+        void stepMixFxSlotPreset(int track, int slot, int direction);
+        void setMixFxSlotPreset(int track, int slot, int presetIndex);
         void setMixFxSlotAmount(int track, int slot, float amount);
         void toggleMixFxSlot(int track, int slot);
         void clearMixFxSlot(int track, int slot);

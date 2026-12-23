@@ -1639,5 +1639,141 @@ namespace Kush
                                 audio.clock, juce::jmax(0.85f, intensity), audio.kickPulse + stepFlash * 0.5f, 2.0f, 0.21f);
             juce::ignoreUnused(kBack, kLeaf);
         }
+
+        //----------------------------------------------------------------------
+        // RIGHT-STICK VIRTUAL POINTERS: Distinct Goblin Claw & Wizard Star-Wand!
+        // Hotspot is anchored right at `tip` (top-left pixel 0,0) for exact clicks.
+        //----------------------------------------------------------------------
+        inline void paintModePointer(juce::Graphics& g,
+                                     juce::Point<float> tip,
+                                     bool wizard,
+                                     bool hovered,
+                                     bool pressed,
+                                     const AudioReactor& audio,
+                                     juce::Colour leaf,
+                                     juce::Colour prism,
+                                     juce::Colour kBack,
+                                     float intensity)
+        {
+            const float x = tip.x, y = tip.y;
+            const float t = (float) audio.clock;
+            const float px = pressed ? 1.85f : 2.0f;
+
+            if (wizard)
+            {
+                const juce::Colour arcaneViolet(0xff9f78ff);
+                const juce::Colour arcaneCyan(0xff52f2ff);
+                const juce::Colour arcaneGold(0xffffdf59);
+
+                // Arcane halo & orbiting sparkles around the wand crystal tip
+                const float ringR = pressed ? 15.0f : hovered ? 12.0f : 8.0f;
+                g.setColour((pressed ? arcaneCyan : arcaneViolet).withAlpha(pressed ? 0.50f : hovered ? 0.34f : 0.16f));
+                g.drawEllipse(x - ringR, y - ringR, ringR * 2.0f, ringR * 2.0f, pressed ? 2.4f : 1.6f);
+                if (intensity > 0.01f)
+                {
+                    g.setColour(arcaneCyan.withAlpha(juce::jmin(0.32f, (hovered ? 0.26f : 0.14f) * intensity)));
+                    g.fillEllipse(x - 7.0f, y - 7.0f, 14.0f, 14.0f);
+                }
+
+                static constexpr std::array<PixelPaletteEntry, 9> kWizPtrPal {{
+                    { 'k', 0xff110c18 },
+                    { 'w', 0xffffffff },
+                    { 'c', 0xff52f2ff },
+                    { 'C', 0xff2bb8e8 },
+                    { 'p', 0xff9f78ff },
+                    { 'P', 0xffcbb2ff },
+                    { 'v', 0xff4f2b91 },
+                    { 'y', 0xffffdf59 },
+                    { 'Y', 0xffb8861e },
+                }};
+                static constexpr std::array<const char*, 17> kWizPtr {{
+                    "kk................",
+                    "kwkk..............",
+                    "kcwckk............",
+                    "kCwwcckk..........",
+                    "kCCwwwcckk........",
+                    ".kCCcwwccPk.......",
+                    "..kCccyyPPk.......",
+                    "...kkcyYpyk.......",
+                    ".....kykPyPk......",
+                    "......k.kPpvk.....",
+                    ".........kPpvk....",
+                    "..........kPpvk...",
+                    "...........kPpvk..",
+                    "............kypvk.",
+                    ".............kyyvk",
+                    "..............kYvk",
+                    "...............kk.",
+                }};
+                drawPixelSprite(g, kWizPtr, kWizPtrPal, x, y, px, 1.0f);
+
+                // Twinkling enchanted star sparks around the crystal tip
+                if (intensity > 0.01f || hovered || pressed)
+                {
+                    const float orbit = t * (hovered ? 4.4f : 2.6f);
+                    const float s1 = (pressed ? 6.5f : hovered ? 5.2f : 3.8f) * (0.75f + 0.25f * std::sin(t * 7.0f));
+                    drawPixelSpark(g, x + std::cos(orbit) * 10.5f, y + std::sin(orbit) * 10.5f, s1, arcaneCyan);
+                    if (hovered || pressed)
+                        drawPixelSpark(g, x + 22.0f + std::sin(t * 5.0f) * 3.0f, y + 7.0f + std::cos(t * 4.5f) * 3.0f,
+                                       4.2f, arcaneGold);
+                }
+            }
+            else
+            {
+                const juce::Colour goblinLime(0xff7cff3b);
+                const juce::Colour goblinGold(0xffffd847);
+
+                // Toxic slime pulse ring around the claw tip
+                const float ringR = pressed ? 14.5f : hovered ? 11.5f : 7.5f;
+                g.setColour((pressed ? goblinGold : goblinLime).withAlpha(pressed ? 0.52f : hovered ? 0.34f : 0.16f));
+                g.drawEllipse(x - ringR, y - ringR, ringR * 2.0f, ringR * 2.0f, pressed ? 2.5f : 1.7f);
+
+                static constexpr std::array<PixelPaletteEntry, 7> kGobPtrPal {{
+                    { 'k', 0xff110c18 },
+                    { 'G', 0xff82f04a },
+                    { 'g', 0xff49b035 },
+                    { 'd', 0xff266b1f },
+                    { 'L', 0xffc8ff4d },
+                    { 'w', 0xfffaf6e6 },
+                    { 'y', 0xffffd847 },
+                }};
+                static constexpr std::array<const char*, 18> kGobPtr {{
+                    "kk..............",
+                    "kwkk............",
+                    "kLwGkk..........",
+                    "kGLwGGkk........",
+                    "kGGLGGGGkk......",
+                    "kGGGLGGGGGkk....",
+                    "kGgGGGLGGGGGkk..",
+                    "kGgGGGGGGGGgGkk.",
+                    "kGggGGGGGGggLgk.",
+                    "kGggGGgGGGggk...",
+                    "kdgGGGkGgygk....",
+                    "kddGGk.kgygk....",
+                    "kddkk..kGgdk....",
+                    "kkk.....kGgdk...",
+                    "........kGddk...",
+                    ".........kLgk...",
+                    ".........kddk...",
+                    "..........kk....",
+                }};
+                drawPixelSprite(g, kGobPtr, kGobPtrPal, x, y, px, 1.0f);
+
+                // Animated dripping slime droplet hanging off the goblin claw barb
+                if (intensity > 0.01f || hovered || pressed)
+                {
+                    const float drip = std::fmod(t * (hovered ? 1.4f : 0.85f), 1.0f);
+                    const float dy = y + 34.0f + drip * 9.0f;
+                    const float alpha = 1.0f - drip * 0.75f;
+                    g.setColour(kBack.withAlpha(alpha * 0.85f));
+                    g.fillEllipse(x + 18.0f, dy - 1.0f, 6.0f, 7.0f);
+                    g.setColour(goblinLime.withAlpha(alpha));
+                    g.fillEllipse(x + 19.0f, dy, 4.0f, 5.0f);
+                    if (pressed)
+                        drawPixelSpark(g, x, y, 6.0f, goblinGold);
+                }
+            }
+            juce::ignoreUnused(leaf, prism);
+        }
     }
 }

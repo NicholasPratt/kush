@@ -28,7 +28,7 @@ namespace Kush
             { "Drop the Beat",        "Press Start (or click Play) to fire up the groove!",                       "1 / 6", Button::Start, 0 },
             { "Jam In Key",           "Go to Jam (RT) and smash 3 pads - every note is in key!",                  "2 / 6", Button::A,     2 },
             { "Roll a Fresh Pattern", "Visit Steps and press Y to roll a fresh beat (or A to paint)!",            "3 / 6", Button::Y,     1 },
-            { "Sculpt Your Sound",    "Head to Sound and dial Left/Right, or sweep the Right Stick!",             "4 / 6", Button::Right, 3 },
+            { "Sculpt Your Sound",    "Head to Sound and dial Left/Right, or drag a card with the Right Stick pointer!", "4 / 6", Button::Right, 3 },
             { "Go HUGE & Add FX",     "Visit Mix and press B for HUGE, or tap A for Sends & FX!",                 "5 / 6", Button::B,     4 },
             { "Flip the Scene",       "Back in Scenes, press A on Scene 2 (or Y to copy a clip)!",                "6 / 6", Button::A,     0 },
         }};

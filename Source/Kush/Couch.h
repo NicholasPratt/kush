@@ -69,6 +69,11 @@ namespace Kush
         }
         juce::String clipAction() const;
         bool isRecording() const { return recording; }
+        void toggleRecording();
+        void openDrumVoices();
+        void undoAction();
+        void redoAction();
+        void onSoundControlTweak() { notifyQuest(quest.onSoundTweak()); }
         // Sound page: row 0 is the sound itself, then the macros
         int soundRow() const { return macroRow; }
         // Mix page: sends & insert FX rack drawer per track
@@ -124,7 +129,7 @@ namespace Kush
         int loopRow() const { return loopCursor; }
         /** Shows the looper screen for the selected track in one scene. B leaves it. */
         void openLooper(int scene);
-        juce::String menuTitle() const { return pickLevel > 0 ? (pickLevel == 1 ? juce::String("Choose an instrument") : pickLevel == 2 ? pickKind + "  /  Engines" : pickLevel == 3 ? pickEngine + "  /  Types" : pickEngine + "  /  " + pickType) : noteMenu ? "Note  /  Step " + juce::String(step + 1) : trackMenu && !slicing ? session.mixer(currentTrack).name + (isLooper() ? "  /  Looper  /  Scene " + juce::String(targetScene() + 1) : juce::String("  /  Track options")) : sceneMenu ? "Scene " + juce::String(sceneColumn + 1) : typing ? "YouTube   /   Enter video ID" : slicing ? "Break slicer" : choosingSong ? "Open a song" : juce::String(nameOf(currentPage)) + "  /  " + session.mixer(currentTrack).name + "  /  Scene " + juce::String(targetScene() + 1); }
+        juce::String menuTitle() const { return pickLevel > 0 ? (pickLevel == 1 ? juce::String("Choose an instrument") : pickLevel == 2 ? pickKind + (pickKind == "Looper" ? "  /  Rigs" : "  /  Engines") : pickLevel == 3 ? pickEngine + (pickKind == "Looper" ? "  /  Presets" : "  /  Types") : pickEngine + "  /  " + pickType) : noteMenu ? "Note  /  Step " + juce::String(step + 1) : trackMenu && !slicing ? session.mixer(currentTrack).name + (isLooper() ? "  /  Looper  /  Scene " + juce::String(targetScene() + 1) : juce::String("  /  Track options")) : sceneMenu ? "Scene " + juce::String(sceneColumn + 1) : typing ? "YouTube   /   Enter video ID" : slicing ? "Break slicer" : choosingSong ? "Open a song" : juce::String(nameOf(currentPage)) + "  /  " + session.mixer(currentTrack).name + "  /  Scene " + juce::String(targetScene() + 1); }
 
         struct Hint { Button button; juce::String text; };
         std::vector<Hint> hints();

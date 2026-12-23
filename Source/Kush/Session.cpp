@@ -1,4 +1,5 @@
 #include "Session.h"
+#include "../Audio/Presets.h"
 #include "../Audio/AnalogSynth.h"
 #include "../Audio/ChorusEffect.h"
 #include "../Audio/DoublerEffect.h"
@@ -966,11 +967,25 @@ namespace Kush
             add("Brightness", synth->cutoff);
             add("Bite", synth->resonance);
             // What the engine's depth and character controls do, by engine (PocketFM::Mode).
-            static const char* depthNames[] { "Punch", "Growl", "Fullness", "Wobble", "Detune", "Motion", "Octaves", "Ring" };
-            static const char* characterNames[] { "", "", "Shimmer", "", "Width", "Sub", "Ensemble", "Pick" };
+            static const char* depthNames[] { "Punch", "FM Depth", "Fullness", "Wobble", "Detune", "Motion", "Octaves", "Ring" };
+            static const char* characterNames[] { "", "Algorithm", "Shimmer", "", "Width", "Sub", "Ensemble", "Pick" };
             const int kind = juce::jlimit(0, 7, mode);
             add(depthNames[kind], synth->envAmount);
-            if (kind >= PocketFM::SuperSaw)
+            if (kind == PocketFM::FM)
+            {
+                add("Algorithm", synth->character);
+                auto* algo = synth->character;
+                macros.back().text = [algo]
+                {
+                    const float c = algo->getCurrentValue();
+                    if (c < 0.25f) return juce::String("TX81Z Bass");
+                    if (c < 0.50f) return juce::String("DX7 Tines");
+                    if (c < 0.75f) return juce::String("Bells / Organ");
+                    return juce::String("Brass / Synth");
+                };
+                add("Ratio", synth->fmRatio);
+            }
+            else if (kind >= PocketFM::SuperSaw)
                 add(characterNames[kind], synth->character);
             else if (mode == 3)
             {
@@ -984,7 +999,6 @@ namespace Kush
                 macros.back().step = .125f;
             }
             else if (mode == 2) add("Shimmer", synth->character);
-            else if (mode == 1) add("Colour", synth->fmRatio);
             else add("Slide", synth->glide);
             add("Fade in", synth->attack);
             add("Fade down", synth->decay);
@@ -1295,6 +1309,8 @@ namespace Kush
             { "Drive",    DriveEffect::xmlTypeName,        "Warm crunchy tube overdrive" },
             { "Duck",     CompressorEffect::xmlTypeName,   "Pumps out of the kick drum's way" },
             { "Chorus",   ChorusEffect::xmlTypeName,       "Lush vintage stereo swirl" },
+            { "Phaser",   "hachiChorus:phaser",            "Analog 4/8-stage sweeping phaser" },
+            { "Flanger",  "hachiChorus:flanger",           "Bucket-brigade jet-sweep flanger" },
             { "Filter",   FilterEffect::xmlTypeName,       "Sweeping resonant filter + LFO" },
             { "Wah",      EnvelopeFilter::xmlTypeName,     "Funky touch-sensitive auto-wah" },
             { "Echo",     DelayEffect::xmlTypeName,        "Beat-synced bouncing stereo delay" },
@@ -1321,6 +1337,24 @@ namespace Kush
             return out;
         }
 
+        juce::String fxChoiceId(te::Plugin& p)
+        {
+            const auto type = p.getPluginType();
+            if (type == ChorusEffect::xmlTypeName)
+            {
+                const auto tagged = p.state.getProperty("kushFxId").toString();
+                if (tagged.isNotEmpty())
+                    return tagged;
+                if (auto* chorus = dynamic_cast<ChorusEffect*>(&p))
+                {
+                    const int mode = juce::roundToInt(chorus->mode->getCurrentValue());
+                    if (mode == ChorusEffect::Phaser)  return "hachiChorus:phaser";
+                    if (mode == ChorusEffect::Flanger) return "hachiChorus:flanger";
+                }
+            }
+            return type;
+        }
+
         const Session::MixFxChoice* findFxChoice(const juce::String& xmlType)
         {
             for (const auto& c : Session::mixFxChoices())
@@ -1334,6 +1368,7 @@ namespace Kush
             v = juce::jlimit(0.0f, 1.0f, v);
             fx.state.setProperty("kushAmount", v, nullptr);
             const auto type = fx.getPluginType();
+            const auto id = fxChoiceId(fx);
             if (type == DriveEffect::xmlTypeName)
             {
                 setChoice(fx, "model", "Tube");
@@ -1353,6 +1388,27 @@ namespace Kush
                 setControl(fx, "release", 180.0f);
                 setControl(fx, "keyFilter", 20.0f);
                 setControl(fx, "mix", v);
+            }
+            else if (id == "hachiChorus:phaser")
+            {
+                setChoice(fx, "mode", "Analog Phaser");
+                setChoice(fx, "stages", v > 0.6f ? "8" : "4");
+                setControl(fx, "rate", 0.22f + 0.65f * v);
+                setControl(fx, "depth", 0.45f + 0.50f * v);
+                setControl(fx, "manual", 0.35f + 0.22f * v);
+                setControl(fx, "feedback", 0.18f + 0.52f * v);
+                setControl(fx, "stereoPhase", 90.0f * v);
+                setControl(fx, "mix", juce::jmin(1.0f, 0.25f + 0.75f * v));
+            }
+            else if (id == "hachiChorus:flanger")
+            {
+                setChoice(fx, "mode", "BBD Flanger");
+                setControl(fx, "rate", 0.18f + 0.48f * v);
+                setControl(fx, "depth", 0.45f + 0.50f * v);
+                setControl(fx, "manual", 0.32f + 0.15f * v);
+                setControl(fx, "feedback", 0.20f + 0.60f * v);
+                setControl(fx, "stereoPhase", 80.0f * v);
+                setControl(fx, "mix", juce::jmin(1.0f, 0.25f + 0.75f * v));
             }
             else if (type == ChorusEffect::xmlTypeName)
             {
@@ -1428,6 +1484,57 @@ namespace Kush
             }
         }
 
+        std::vector<juce::ValueTree> mixFxPresetsFor(EffectPlugin& fx, const juce::String& choiceId)
+        {
+            std::vector<juce::ValueTree> list;
+            const auto all = Presets::factoryPresets(fx);
+            juce::String wantCategory;
+            if (choiceId == "hachiChorus")              wantCategory = "Chorus";
+            else if (choiceId == "hachiChorus:phaser")  wantCategory = "Phaser";
+            else if (choiceId == "hachiChorus:flanger") wantCategory = "Flanger";
+
+            for (const auto& preset : all)
+            {
+                if (preset["name"].toString() == "Default")
+                    continue;
+                if (wantCategory.isNotEmpty() && preset["category"].toString() != wantCategory)
+                    continue;
+                list.push_back(preset);
+            }
+            if (list.empty() && !all.empty())
+                list.push_back(all.front());
+            // For Duck (Compressor), put Sidechain Pump first so it pumps on the kick right away.
+            if (choiceId == CompressorEffect::xmlTypeName)
+            {
+                auto it = std::find_if(list.begin(), list.end(),
+                    [](const juce::ValueTree& t) { return t["name"].toString() == "Sidechain Pump"; });
+                if (it != list.end() && it != list.begin())
+                    std::rotate(list.begin(), it, it + 1);
+            }
+            return list;
+        }
+
+        void applyMixFxPreset(AudioEngine& engine, int track, EffectPlugin& fx, const juce::String& choiceId, int presetIndex, const Scales::Key& key)
+        {
+            const auto presets = mixFxPresetsFor(fx, choiceId);
+            if (presets.empty()) return;
+            const int count = (int) presets.size();
+            const int idx = ((presetIndex % count) + count) % count;
+            juce::String error;
+            fx.applyPreset(presets[(size_t) idx], {}, error);
+            if (choiceId == CompressorEffect::xmlTypeName && track != 0)
+            {
+                auto& comp = static_cast<CompressorEffect&>(fx);
+                if (comp.getKeySource() != engine.getAudioTrack(0))
+                    comp.setKeySource(engine.getAudioTrack(0));
+            }
+            if (choiceId.contains(":"))
+                fx.state.setProperty("kushFxId", choiceId, nullptr);
+            fx.state.setProperty("kushPresetIndex", idx, nullptr);
+            fx.state.setProperty("kushPresetName", presets[(size_t) idx]["name"].toString(), nullptr);
+            syncKeyEffects(engine, track, key);
+        }
+
         float readMixFxAmount(EffectPlugin& fx)
         {
             if (fx.state.hasProperty("kushAmount"))
@@ -1461,7 +1568,7 @@ namespace Kush
             return out;
         if (auto* fx = dynamic_cast<EffectPlugin*>(inserts[(size_t) slot]))
         {
-            out.xmlType = fx->getPluginType();
+            out.xmlType = fxChoiceId(*fx);
             if (const auto* choice = findFxChoice(out.xmlType))
             {
                 out.name = choice->name;
@@ -1472,9 +1579,28 @@ namespace Kush
                 out.name = fx->getName();
                 out.hint = "Insert effect";
             }
+            const auto presets = mixFxPresetsFor(*fx, out.xmlType);
+            out.presetCount = (int) presets.size();
+            if (out.presetCount > 0)
+            {
+                int idx = (int) fx->state.getProperty("kushPresetIndex", -1);
+                const auto savedName = fx->state.getProperty("kushPresetName").toString();
+                if (!juce::isPositiveAndBelow(idx, out.presetCount) && savedName.isNotEmpty())
+                    for (int i = 0; i < out.presetCount; ++i)
+                        if (presets[(size_t) i]["name"].toString() == savedName) { idx = i; break; }
+                if (!juce::isPositiveAndBelow(idx, out.presetCount))
+                {
+                    const auto currentPreset = fx->state.getProperty("presetName").toString();
+                    for (int i = 0; i < out.presetCount; ++i)
+                        if (presets[(size_t) i]["name"].toString() == currentPreset) { idx = i; break; }
+                }
+                out.presetIndex = juce::jlimit(0, out.presetCount - 1, idx < 0 ? 0 : idx);
+                out.presetName = presets[(size_t) out.presetIndex]["name"].toString();
+            }
             out.enabled = fx->isEnabled();
             out.amount = readMixFxAmount(*fx);
-            out.valueText = out.enabled ? percent(out.amount) : juce::String("Bypass");
+            out.valueText = !out.enabled ? juce::String("Bypass")
+                          : out.presetName.isNotEmpty() ? out.presetName : percent(out.amount);
         }
         return out;
     }
@@ -1488,15 +1614,40 @@ namespace Kush
             engine.removeInsert(*inserts[(size_t) slot]);
         if (xmlType.isNotEmpty())
         {
+            const auto pluginXml = xmlType.upToFirstOccurrenceOf(":", false, false);
             juce::String error;
-            if (auto* added = dynamic_cast<EffectPlugin*>(engine.addEffect(track, xmlType, error)))
+            if (auto* added = dynamic_cast<EffectPlugin*>(engine.addEffect(track, pluginXml, error)))
             {
-                applyMixFxAmount(engine, track, *added, 0.5f);
+                if (xmlType.contains(":"))
+                    added->state.setProperty("kushFxId", xmlType, nullptr);
+                applyMixFxPreset(engine, track, *added, xmlType, 0, groove.sceneKey(scene));
                 added->setEnabled(true);
-                syncKeyEffects(engine, track, groove.sceneKey(scene));
             }
         }
         changed();
+    }
+
+    void Session::setMixFxSlotPreset(int track, int slot, int presetIndex)
+    {
+        if (!juce::isPositiveAndBelow(track, kTracks) || !juce::isPositiveAndBelow(slot, kMixFxSlots))
+            return;
+        const auto inserts = userInserts(engine, track);
+        if (slot >= (int) inserts.size())
+            return;
+        if (auto* fx = dynamic_cast<EffectPlugin*>(inserts[(size_t) slot]))
+        {
+            applyMixFxPreset(engine, track, *fx, fxChoiceId(*fx), presetIndex, groove.sceneKey(scene));
+            fx->setEnabled(true);
+            changed();
+        }
+    }
+
+    void Session::stepMixFxSlotPreset(int track, int slot, int direction)
+    {
+        if (direction == 0) return;
+        const auto current = getMixFxSlot(track, slot);
+        if (current.xmlType.isEmpty() || current.presetCount <= 0) return;
+        setMixFxSlotPreset(track, slot, current.presetIndex + direction);
     }
 
     void Session::cycleMixFxSlot(int track, int slot, int direction)
@@ -1514,7 +1665,7 @@ namespace Kush
         const auto inserts = userInserts(engine, track);
         for (int i = 0; i < (int) inserts.size(); ++i)
             if (i != slot)
-                usedElsewhere.push_back(inserts[(size_t) i]->getPluginType());
+                usedElsewhere.push_back(fxChoiceId(*inserts[(size_t) i]));
 
         const int total = (int) choices.size();
         const int step = direction >= 0 ? 1 : -1;

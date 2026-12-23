@@ -46,10 +46,18 @@ namespace Kush
         std::vector<Target> targets;
         std::function<void(Point)> drag;
         std::optional<Button> mouseButton;
+        Point stickPointer { 640.0f, 360.0f };
+        bool stickPointerActive = false;
+        double stickPointerIdle = 0.0;
+        std::optional<Button> stickPointerButton;
+        bool dispatchingPointer = false;
         int menuFirst = 0;
         juce::AffineTransform layoutTransform() const;
         void pointerDown(Point, bool right);
+        void pointerDownCanvas(Point, bool right);
         void releasePointer();
+        void tickStickPointer(double seconds, Sticks&);
+        void paintStickPointer(juce::Graphics&);
         void hold(Button);
         void buttonTarget(Area, Button);
         void paintHeader(juce::Graphics&);

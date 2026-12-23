@@ -112,6 +112,26 @@ namespace
             { "hachiReverb", "Fifths Shimmer", { { "space", "Cathedral" }, { "size", 400.0 }, { "decay", 12.0 }, { "shimmer", 0.4 }, { "interval", "+7 Fifth" }, { "mix", 0.45 } } },
             { "hachiReverb", "Ambience", { { "space", "Ambience" }, { "preDelay", 0.0 }, { "size", 30.0 }, { "decay", 0.4 }, { "early", 0.7 }, { "mix", 0.15 } } },
 
+            // Spring Reverb
+            { "hachiSpringReverb", "Dub Tank", { { "decay", 0.72 }, { "tone", 0.35 }, { "wet", 0.48 }, { "dry", 1.0 } } },
+            { "hachiSpringReverb", "Surf Drip", { { "decay", 0.85 }, { "tone", 0.78 }, { "wet", 0.55 }, { "dry", 1.0 } } },
+            { "hachiSpringReverb", "Tight Amp Spring", { { "decay", 0.32 }, { "tone", 0.55 }, { "wet", 0.28 }, { "dry", 1.0 } } },
+            { "hachiSpringReverb", "Infinite Splash", { { "decay", 0.96 }, { "tone", 0.42 }, { "wet", 0.70 }, { "dry", 0.85 } } },
+
+            // Vocoder
+            { "hachiVocoder", "AIRA Vocoder", { { "mode", "Vocoder" }, { "tone", 0.65 }, { "character", 0.55 }, { "mix", 0.75 } } },
+            { "hachiVocoder", "Robot Voice", { { "mode", "Robot" }, { "tone", 0.72 }, { "character", 0.68 }, { "mix", 0.85 } } },
+            { "hachiVocoder", "Synth Choir", { { "mode", "Choir" }, { "tone", 0.60 }, { "character", 0.50 }, { "mix", 0.70 } } },
+            { "hachiVocoder", "Megaphone", { { "mode", "Megaphone" }, { "tone", 0.78 }, { "character", 0.70 }, { "mix", 0.85 } } },
+            { "hachiVocoder", "Beat Scatter", { { "mode", "Scatter" }, { "tone", 0.65 }, { "character", 0.60 }, { "mix", 0.80 } } },
+            { "hachiVocoder", "Sub Octave", { { "mode", "Sub Bass" }, { "tone", 0.45 }, { "character", 0.55 }, { "mix", 0.75 } } },
+
+            // Transient Shaper
+            { "hachiTransientShaper", "Snappy Punch", { { "attack", 6.5 }, { "sustain", -2.0 } } },
+            { "hachiTransientShaper", "Tight Click", { { "attack", 10.0 }, { "sustain", -6.0 } } },
+            { "hachiTransientShaper", "Fat Sustain", { { "attack", 2.0 }, { "sustain", 6.0 } } },
+            { "hachiTransientShaper", "Soften Hits", { { "attack", -6.0 }, { "sustain", 3.0 } } },
+
             // Auto Pan
             { "hachiAutoPan", "Gentle Sway", { { "sync", "On" }, { "division", "1/1" }, { "wave", "Sine" }, { "depth", 0.4 } } },
             { "hachiAutoPan", "Eighth Note Bounce", { { "sync", "On" }, { "division", "1/8" }, { "wave", "Square" }, { "depth", 0.8 } } },

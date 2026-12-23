@@ -399,11 +399,15 @@ namespace Kush
                             const float subW = s.character * 0.45f * std::sin(ph * juce::MathConstants<float>::pi);
                             val = sq * 0.7f + subW;
                         }
-                        else if (s.engineName == "Pocket FM")
+                        else if (s.engineName == "Classic FM")
                         {
-                            const float ratio = 1.0f + std::round(s.character * 5.0f);
-                            val = std::sin(ph * juce::MathConstants<float>::twoPi
-                                           + (0.4f + s.depth * 3.2f) * std::sin(ph * ratio * juce::MathConstants<float>::twoPi));
+                            const float ratio = 1.0f + std::round(s.character * 6.0f);
+                            const float carrier = std::sin(ph * juce::MathConstants<float>::twoPi
+                                                           + (0.5f + s.depth * 3.4f) * std::sin(ph * ratio * juce::MathConstants<float>::twoPi));
+                            const float tine = s.engineName == "Classic FM"
+                                ? 0.28f * s.depth * std::sin(ph * (ratio * 2.0f) * juce::MathConstants<float>::twoPi)
+                                : 0.0f;
+                            val = juce::jlimit(-1.0f, 1.0f, carrier * 0.85f + tine);
                         }
                         else if (s.engineName == "Wub")
                         {
@@ -888,6 +892,8 @@ namespace Kush
             if (fxName == "Drive")   return juce::Colour(0xffff6b3d);
             if (fxName == "Duck")    return aura;
             if (fxName == "Chorus")  return prism;
+            if (fxName == "Phaser")  return juce::Colour(0xffd966ff);
+            if (fxName == "Flanger") return juce::Colour(0xff2ee8c8);
             if (fxName == "Filter")  return leaf;
             if (fxName == "Wah")     return juce::Colour(0xffffc845);
             if (fxName == "Echo")    return juce::Colour(0xff4df0ff);

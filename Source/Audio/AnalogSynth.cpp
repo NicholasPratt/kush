@@ -57,7 +57,7 @@ AnalogSynth::AnalogSynth(te::PluginCreationInfo info) : EffectPlugin(info)
 {
     concertA = addKnob("concertA", "Tuning", { 400.f, 480.f, 1.f }, 440.f,
                        [](float v) { return juce::String(v, 0) + " Hz"; }, "Tuning");
-    pocketMode = addChoice("pocketMode", "Engine", { "Analog", "Pocket FM", "Strings", "Wub", "Super Saw", "Phat Pulse", "String Machine", "Karplus" }, 0, "Voice");
+    pocketMode = addChoice("pocketMode", "Engine", { "Analog", "Classic FM", "Strings", "Wub", "Super Saw", "Phat Pulse", "String Machine", "Karplus" }, 0, "Voice");
     character = addKnob("character", "Character", { 0.f, 1.f, .01f }, .5f, percentText, "Voice");
     fmRatio = addKnob("fmRatio", "Ratio", { .5f, 8.f, .01f }, 2.f,
                       [](float v) { return juce::String(v, 2); }, "Voice");

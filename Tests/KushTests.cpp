@@ -244,8 +244,47 @@ struct SessionTests : juce::UnitTest
                     expect(!seen.contains(one.category), one.category + " is split in two");
                     seen.add(last = one.category);
                 }
-            for (auto* bank : { "Pumping", "Stabs", "Plucks", "Strings" })
+            for (auto* bank : { "Pumping", "Stabs", "Plucks", "Bells", "Keys", "Bass", "Strings" })
                 expect(seen.contains(bank), bank);
+
+            // Classic FM fully replaces Pocket FM with 900+ categorized dynamic presets including iconic TX81Z / DX7 patches
+            int classicFmCount = 0;
+            for (const auto& one : sounds())
+            {
+                expect(engineOf(one) != "Pocket FM", "legacy Pocket FM engine is fully replaced");
+                if (engineOf(one) == "Classic FM") ++classicFmCount;
+            }
+            expect(classicFmCount >= 900, "Classic FM bank has 900+ categorized presets");
+            for (auto* iconic : { "Lately Bass", "Solid Bass", "DX7 E.Piano 1", "Sparkly Tine EP", "Tubular Bells DX", "DX7 Brass 1", "M1 House Organ" })
+                expect(findSound(iconic) != nullptr && engineOf(*findSound(iconic)) == "Classic FM", iconic);
+            expect(typesFor(false, "Classic FM").size() >= 12, "Classic FM presets are organized into categories");
+
+            // Velocity produces real dynamic range on Classic FM (soft vs hard DX7 E.Piano 1 & Lately Bass)
+            for (auto* patch : { "Lately Bass", "DX7 E.Piano 1" })
+            {
+                s.setSound(2, *findSound(patch));
+                auto* inst = dynamic_cast<AnalogSynth*>(s.getEngine().getInstrument(2));
+                expect(inst != nullptr);
+                if (inst)
+                {
+                    auto renderPeak = [&](int vel)
+                    {
+                        inst->reset();
+                        te::PluginInitialisationInfo init { te::TimePosition::fromSeconds(0), 48000.0, 2048 };
+                        inst->initialise(init);
+                        juce::AudioBuffer<float> buf(2, 2048);
+                        buf.clear();
+                        te::MidiMessageArray midi;
+                        midi.addMidiMessage(juce::MidiMessage::noteOn(1, 48, (juce::uint8) vel), 0.0, {});
+                        juce::AudioChannelSet cs = juce::AudioChannelSet::stereo();
+                        te::PluginRenderContext ctx(&buf, cs, 0, 2048, &midi, 0.0, te::TimeRange(), false, false, false, false);
+                        inst->applyToBuffer(ctx);
+                        return buf.getMagnitude(0, 2048);
+                    };
+                    const float soft = renderPeak(35), hard = renderPeak(127);
+                    expect(soft > 0.01f && hard > soft * 2.0f && hard <= 1.2f, juce::String(patch) + " responds dynamically to velocity");
+                }
+            }
         }
 
         beginTest("Goblin Mode's Sound page goes deeper, by module");
@@ -781,6 +820,167 @@ namespace Kush
             expectEquals(s.getBpm(), bpm);
             click(190, 594);
             expect(!c.isMenuOpen() && s.hugeEnabled(), "outside click closes menu without touching the mix");
+
+            beginTest("Track menu items open cascading pickers by click, and Looper rigs/presets have pickers");
+            click(470, 50);   // Scenes page
+            expect(c.page() == Couch::Page::Scenes);
+            click(110, 298);  // Track 2 header -> Track options
+            expect(c.isMenuOpen() && c.menuItems().front().name == "Module");
+            // Clicking the middle of Module opens the cascading instrument picker (not just stepping sideways)
+            click(640, 174);
+            expectEquals(c.menuTitle(), juce::String("Choose an instrument"));
+            // Click Looper (5th item, row index 4: y = 98 + 56 + 4 * 40 + 20 = 334)
+            click(640, 334);
+            expectEquals(c.menuTitle(), juce::String("Looper  /  Rigs"));
+            // Click Guitar (2nd item, row index 1: y = 98 + 56 + 1 * 40 + 20 = 214)
+            click(640, 214);
+            expect(s.looperRig(2) == LooperRig::Guitar && !c.isMenuOpen() && c.page() == Couch::Page::Sound);
+            // Re-open Track options on Track 2 and open the 55-preset Guitar list from Preset row
+            click(470, 50);
+            click(110, 298);
+            expect(c.isMenuOpen() && c.menuItems()[1].name == "Rig" && c.menuItems()[2].name == "Preset");
+            click(640, 254);  // Middle of Preset row (index 2)
+            expectEquals(c.menuTitle(), juce::String("Guitar  /  Presets"));
+            expect(c.menuItems().size() > 12, "all 55 guitar presets are browsable");
+            const int beforeJump = c.menuRow();
+            view.routeButton(Button::RT, true);
+            view.routeButton(Button::RT, false);
+            expect(c.menuRow() != beforeJump, "RT fast-scrolls long menus");
+            click(105, 350);  // close picker level -> Track options
+            click(105, 350);  // close Track options
+            expect(!c.isMenuOpen());
+
+            beginTest("Right controller stick drives a mouse pointer to click and drag any control");
+            c.startQuest();
+            expect(c.isQuestVisible());
+            frame(0);
+            // Move right stick to activate the virtual pointer and move it to the Goblin Quest Skip button
+            const auto skipBounds = view.targets.back().bounds;
+            view.stickPointer = { 640.0f, 360.0f };
+            Sticks moveRight { 0.0f, 0.0f, 1.0f, 0.0f };
+            view.tickStickPointer(0.1, moveRight);
+            expect(view.stickPointerActive && view.stickPointer.x > 640.0f, "right stick activates and moves pointer");
+            expectEquals(moveRight.rightX, 0.0f, "right stick is consumed by pointer outside Auto");
+            // Render with pointer active (verifies paintStickPointer runs cleanly)
+            frame(0);
+            view.stickPointer = skipBounds.getCentre();
+            view.routeButton(Button::A, true);
+            view.routeButton(Button::A, false);
+            expect(!c.isQuestVisible(), "A clicks the mouse-only Skip button under the pointer");
+
+            // Options -> Intro quest toggles Replay / Skip
+            view.routeButton(Button::Back, true); view.routeButton(Button::Back, false);
+            view.routeButton(Button::LT, true); view.routeButton(Button::LT, false);
+            view.routeButton(Button::LT, true); view.routeButton(Button::LT, false);
+            expect(c.menuItems().front().name == "Feel the kick");
+            int questRow = -1;
+            for (int i = 0; i < (int) c.menuItems().size(); ++i)
+                if (c.menuItems()[(size_t) i].name == "Intro quest") questRow = i;
+            expect(questRow >= 0 && c.menuItems()[(size_t) questRow].value == "Replay");
+            c.menuItems()[(size_t) questRow].choose();
+            expect(c.isQuestVisible());
+            view.routeButton(Button::Back, true); view.routeButton(Button::Back, false);
+            view.routeButton(Button::LT, true); view.routeButton(Button::LT, false);
+            view.routeButton(Button::LT, true); view.routeButton(Button::LT, false);
+            expectEquals(c.menuItems()[(size_t) questRow].value, juce::String("Skip"));
+            c.menuItems()[(size_t) questRow].choose();
+            expect(!c.isQuestVisible(), "Options Intro quest skips an active quest");
+            view.routeButton(Button::Back, true); view.routeButton(Button::Back, false);
+
+            // Hold A + move right stick drags a Sound page slider smoothly
+            click(742, 50);   // Sound page (track 2 is Guitar rig, switch to track 0 drums)
+            view.routeButton(Button::LB, true); view.routeButton(Button::LB, false);
+            view.routeButton(Button::LB, true); view.routeButton(Button::LB, false);
+            expectEquals(c.track(), 0);
+            frame(0);
+            Sticks wake { 0.0f, 0.0f, 0.5f, 0.0f };
+            view.tickStickPointer(0.05, wake);
+            view.stickPointer = { 300.0f, 250.0f };
+            const float beforeDrag = s.getMacros(0, 0)[0].get();
+            view.routeButton(Button::A, true);
+            Sticks dragRight { 0.0f, 0.0f, 1.0f, 0.0f };
+            view.tickStickPointer(0.25, dragRight);
+            view.routeButton(Button::A, false);
+            expect(s.getMacros(0, 0)[0].get() > beforeDrag + 0.05f, "holding A and pushing right stick drags sliders");
+
+            // D-pad hides virtual pointer immediately; Auto page keeps right stick for automation (except in menus)
+            view.routeButton(Button::Down, true); view.routeButton(Button::Down, false);
+            expect(!view.stickPointerActive, "D-pad exits pointer mode");
+            click(910, 50);   // Auto page
+            expect(c.page() == Couch::Page::Auto);
+            Sticks autoStick { 0.0f, 0.0f, 0.8f, 0.6f };
+            view.tickStickPointer(0.05, autoStick);
+            expect(!view.stickPointerActive && autoStick.rightX > 0.7f && autoStick.rightY > 0.5f, "Auto page keeps right stick for automation");
+            view.routeButton(Button::Back, true); view.routeButton(Button::Back, false);
+            expect(c.isMenuOpen());
+            Sticks menuStick { 0.0f, 0.0f, 0.6f, 0.0f };
+            view.tickStickPointer(0.05, menuStick);
+            expect(view.stickPointerActive && menuStick.rightX == 0.0f, "pointer activates in menus even when opened from Auto");
+            view.routeButton(Button::Back, true); view.routeButton(Button::Back, false);
+
+            beginTest("Workarounds for R3 actions: Jam Record, Drum Voices, and Undo/Redo");
+            // 1. Jam Record header button (workaround for Jam R3)
+            click(658, 50);   // Jam page
+            expect(c.page() == Couch::Page::Jam && !c.isRecording());
+            frame(0);
+            Sticks wakeJam { 0.0f, 0.0f, 0.5f, 0.0f };
+            view.tickStickPointer(0.05, wakeJam);
+            view.stickPointer = { 1160.0f, 134.0f };   // Jam header Record pill
+            view.routeButton(Button::R3, true);
+            view.routeButton(Button::R3, false);
+            expect(c.isRecording(), "R3 clicks Jam Record pill under pointer");
+            view.routeButton(Button::R3, true);
+            view.routeButton(Button::R3, false);
+            expect(!c.isRecording(), "clicking Jam Record pill again stops recording");
+            s.stop();
+
+            // 2. Mix Drum Voices button on drum strip & Track options -> Drum mixer (workaround for Mix R3)
+            click(826, 50);   // Mix page
+            expect(c.page() == Couch::Page::Mix && c.isDrums());
+            frame(0);
+            view.stickPointer = { 150.0f, 520.0f };   // Voices pill on Track 0 (Drum Kit) strip
+            view.routeButton(Button::A, true);
+            view.routeButton(Button::A, false);
+            expect(c.hints().front().text == "Voice", "Voices pill opens Drum Voices mixer");
+            view.routeButton(Button::B, true); view.routeButton(Button::B, false);
+            expect(c.hints().front().text != "Voice");
+
+            // 3. Undo & Redo via Back -> Song menu and footer pills (workaround for L3 / R3 Redo)
+            const int notesBefore = (int) s.getGroove().scenes[0].patterns[0].notes.size();
+            s.edit([](Groove& g) { g.scenes[0].patterns[0].notes.clear(); });
+            expect(s.canUndo() && !s.canRedo());
+            view.routeButton(Button::Back, true); view.routeButton(Button::Back, false);
+            view.routeButton(Button::LT, true); view.routeButton(Button::LT, false);   // Song tab
+            bool ranUndo = false, ranRedo = false;
+            for (auto& item : c.menuItems())
+                if (item.name == "Undo") { item.choose(); ranUndo = true; break; }
+            expect(ranUndo && (int) s.getGroove().scenes[0].patterns[0].notes.size() == notesBefore && s.canRedo(), "Song -> Undo restores edit");
+            for (auto& item : c.menuItems())
+                if (item.name == "Redo") { item.choose(); ranRedo = true; break; }
+            expect(ranRedo && s.getGroove().scenes[0].patterns[0].notes.empty(), "Song -> Redo reapplies edit");
+            s.undo();
+            view.routeButton(Button::Back, true); view.routeButton(Button::Back, false);
+
+            // 4. Goblin Mode and Wizard Mode render visually distinct pixel pointers
+            auto renderPointer = [&](bool wizard)
+            {
+                juce::Image img(juce::Image::ARGB, 80, 80, true);
+                juce::Graphics g(img);
+                AudioReactor ar;
+                ar.clock = 1.25;
+                ModeGraphics::paintModePointer(g, { 20.0f, 20.0f }, wizard, true, false, ar,
+                                               juce::Colour(0xff8be78b), juce::Colour(0xff6a3ec4),
+                                               juce::Colour(0xff0d0a14), 1.0f);
+                return img;
+            };
+            const auto gobPtr = renderPointer(false);
+            const auto wizPtr = renderPointer(true);
+            int ptrDiff = 0;
+            for (int y = 0; y < 80; ++y)
+                for (int x = 0; x < 80; ++x)
+                    if (gobPtr.getPixelAt(x, y) != wizPtr.getPixelAt(x, y))
+                        ++ptrDiff;
+            expect(ptrDiff > 120, "Goblin Mode and Wizard Mode draw distinct mouse pointers");
         }
     };
     static TitleTests titleTests;
@@ -1264,13 +1464,10 @@ struct CouchTests : juce::UnitTest
         c.tick(1.0 / 60, {});
         expectEquals(c.cursorStep(), stickFrom - 1);
 
-        beginTest("The right stick opens the filter and it stays there");
+        beginTest("Right stick does not accidentally sweep the filter outside Auto");
         const float cutoff = s.getMacros(4, 0)[0].get();
         for (int i = 0; i < 20; ++i) c.tick(1.0 / 60, { 0, 0, 0, 1.0f });
-        const float opened = s.getMacros(4, 0)[0].get();
-        expect(opened > cutoff + 0.1f, juce::String(cutoff) + " to " + juce::String(opened));
-        c.tick(1.0 / 60, {});
-        expectEquals(s.getMacros(4, 0)[0].get(), opened);
+        expectEquals(s.getMacros(4, 0)[0].get(), cutoff);
 
         beginTest("Every page, menu row and button is safe, in any order");
         juce::Random random(11);
@@ -1736,10 +1933,11 @@ struct VisualsTests : juce::UnitTest
             expect(ms.getMixFxSlot(2, 1).xmlType.isEmpty(), "Slot 2 starts empty");
             tap(Button::A);
             const auto added = ms.getMixFxSlot(2, 1);
-            expect(added.xmlType.isNotEmpty() && added.enabled, "A loads an effect into empty FX slot");
-            const float amtBefore = added.amount;
+            expect(added.xmlType.isNotEmpty() && added.enabled && added.presetName.isNotEmpty(), "A loads an effect with its first Hachi preset");
+            const auto presetBefore = added.presetName;
             tap(Button::Right);
-            expect(ms.getMixFxSlot(2, 1).amount > amtBefore + 0.03f, "Right increases FX slot wetness");
+            const auto stepped = ms.getMixFxSlot(2, 1);
+            expect(stepped.presetCount > 1 && stepped.presetName != presetBefore, "Right steps to the next Hachi effect preset");
             tap(Button::X);
             expect(!ms.getMixFxSlot(2, 1).enabled, "X bypasses FX slot");
             tap(Button::X);
@@ -1750,6 +1948,26 @@ struct VisualsTests : juce::UnitTest
             // B closes the rack back to the 8-track Mixer
             tap(Button::B);
             expect(!mc.isMixRackOpen(), "B closes Sends & FX Rack");
+
+            // Every one of the 16 Hachi FX (including Phaser & Flanger) loads real factory presets and steps cleanly
+            ms.setMixFxSlotType(2, 0, "hachiChorus");
+            ms.setMixFxSlotType(2, 1, "hachiChorus:phaser");
+            ms.setMixFxSlotType(2, 2, "hachiChorus:flanger");
+            expectEquals(ms.getMixFxSlot(2, 0).name, juce::String("Chorus"));
+            expectEquals(ms.getMixFxSlot(2, 1).name, juce::String("Phaser"));
+            expectEquals(ms.getMixFxSlot(2, 2).name, juce::String("Flanger"));
+            expectEquals(ms.getMixFxSlot(2, 1).presetName, juce::String("Four-Stage Swirl"));
+            expectEquals(ms.getMixFxSlot(2, 2).presetName, juce::String("Slow Jet"));
+            ms.stepMixFxSlotPreset(2, 1, 1);
+            ms.stepMixFxSlotPreset(2, 2, 1);
+            expectEquals(ms.getMixFxSlot(2, 1).presetName, juce::String("Eight-Stage Orbit"));
+            expectEquals(ms.getMixFxSlot(2, 2).presetName, juce::String("Inverted Comb"));
+            for (const auto& ch : Session::mixFxChoices())
+            {
+                ms.setMixFxSlotType(3, 1, ch.xmlType);
+                const auto slot = ms.getMixFxSlot(3, 1);
+                expect(slot.presetCount >= 3 && slot.presetName.isNotEmpty(), juce::String(ch.name) + " exposes Hachi presets");
+            }
         }
 
         beginTest("Guitar, Bass, and AIRA Vocal looper sub-modules and VocoderEffect DSP work cleanly");

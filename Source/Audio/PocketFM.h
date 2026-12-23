@@ -94,8 +94,11 @@ namespace PocketFM
     /** A band-limited pulse, high for `width` of the cycle: the difference of two saws. */
     inline float pulseAt(float phase, float dt, float width) { return sawAt(phase, dt) - sawAt(wrap(phase + 1 - width), dt); }
 
-    /** The engines after Analog: 1 Pocket FM, 2 Strings, 3 Wub, 4 Super Saw, 5 Phat Pulse,
-        6 String Machine, 7 Karplus. `depth` and `character` mean something different to each. */
+    /** Yamaha TX81Z Wave 5 (compressed half-sine) — the gritty asymmetric secret behind Lately & Solid Bass. */
+    inline float txWave5(float phase) { return phase < 0.5f ? sine(phase * 2.0f) : 0.0f; }
+
+    /** The engines after Analog: 1 Classic FM (4-op TX81Z / DX7), 2 Strings, 3 Wub, 4 Super Saw,
+        5 Phat Pulse, 6 String Machine, 7 Karplus. */
     enum Mode { FM = 1, Strings, Wub, SuperSaw, PhatPulse, StringMachine, Karplus };
 
     struct Synth
@@ -106,9 +109,10 @@ namespace PocketFM
             Pair osc;
             float centre = .25f, sub = 0;
             int key = -1;
-            float step = 0, level = 0, velocity = 0, contour = 1;
+            float step = 0, level = 0, velocity = 0, contour = 1, snap = 1, swell = 0;
             bool released = false;
-            std::array<float, 8> phase {};   // the oscillators of modes 4 to 6, and their LFOs
+            std::array<float, 8> phase {};   // the oscillators of modes 4 to 8, and their LFOs
+            float fmFb = 0, fmFbPrev = 0;    // 2-sample-averaged operator self-feedback (Yamaha DX/TX style)
             float excite = 0, previous = 0;  // Karplus: the pick's filter and the loop filter
             int burst = 0, write = 0;
         };
@@ -164,6 +168,8 @@ namespace PocketFM
             static constexpr float spread[7] { -1, .8f, -.5f, 0, .5f, -.8f, 1 };
             const float rise = 1 / (rate * (.002f + attack * attack));
             const float drop = std::exp(-5 / (rate * (.04f + decay * 2)));
+            const float snapDrop = std::exp(-5 / (rate * (.022f + decay * .22f)));
+            const float swellRise = 1 / (rate * (.04f + attack * .85f + decay * .35f));
             const float fade = std::exp(-8 / (rate * (.01f + release * 2)));
             const float base = std::min(.72f, 450 * std::exp2(7 * cutoff) / rate);
             const float damping = 1.1f - .93f * resonance;
@@ -175,7 +181,7 @@ namespace PocketFM
                 motion += (mode == Wub ? bpm / 60 * speeds[speedIndex(character)] : .36f) / rate;
                 motion -= std::floor(motion);
                 const float wave = sine(motion + .25f);
-                const float f = mode == Wub ? base * (1 - depth * .48f * (1 - wave)) : base;
+                float peakDyn = 0;
                 float sum = 0, sumR = 0;
                 for (size_t n = 0; n < voices.size(); ++n)
                 {
@@ -189,9 +195,134 @@ namespace PocketFM
                     else v.level = std::min(1.f, v.level + rise);
                     const float env = sustain + (1 - sustain) * v.contour;
                     const float step = std::min(.45f, v.step * (concertA / 440.f));
+                    peakDyn = std::max(peakDyn, v.velocity * (0.35f * v.contour + 0.65f * v.snap));
                     float signal, signalR = 0;
                     bool stereo = false;
-                    if (mode == SuperSaw)
+                    if (mode == FM)
+                    {
+                        if (depth < 0.001f)
+                        {
+                            v.phase[0] = wrap(v.phase[0] + step);
+                            signal = sine(v.phase[0]);
+                        }
+                        else
+                        {
+                        // 4-Operator Dynamic FM Engine with 4 authentic Yamaha TX81Z / DX7 topologies:
+                        //   0.00..0.25 : TX81Z Algorithm 2 (Lately Bass / Solid Bass: Op3(Wave5)+Op4(FB)->Op2->Op1)
+                        //   0.25..0.50 : DX7 Algorithm 5 (Sparkly E.Piano 1 / Crystal Tines: dual stereo pairs)
+                        //   0.50..0.75 : DX7 Bells / Marimba / Log Drum / M1 Organ (dual parallel + fast click)
+                        //   0.75..1.00 : DX7 Brass / FM Leads / Shimmer Pads (4-op feedback stack + modulator swell)
+                        const float vel = std::clamp(v.velocity, 0.05f, 1.0f);
+                        const float dyn = 0.36f + 0.88f * vel;
+                        const float modEnv = 0.16f + 0.84f * v.contour;
+                        if (character < 0.25f)
+                        {
+                            // TX81Z Algorithm 2: (Op3 Wave5 + Op4 high-feedback) -> Op2 -> Op1 Carrier
+                            const float subFactor = character < 0.13f ? 0.5f : 1.0f;
+                            const float d1 = std::min(.45f, step * subFactor);
+                            const float d2 = std::min(.45f, step * std::max(1.0f, ratio * 2.0f));
+                            const float d3 = std::min(.45f, step);
+                            const float d4 = std::min(.45f, step * ratio);
+                            v.phase[0] = wrap(v.phase[0] + d1);
+                            v.phase[1] = wrap(v.phase[1] + d2);
+                            v.phase[2] = wrap(v.phase[2] + d3);
+                            v.phase[3] = wrap(v.phase[3] + d4);
+                            const float fbAmt = (0.28f + 0.62f * depth) * dyn;
+                            const float op4 = sine(v.phase[3] + fbAmt * 0.5f * (v.fmFb + v.fmFbPrev));
+                            v.fmFbPrev = v.fmFb;
+                            v.fmFb = op4;
+                            const float op3 = txWave5(v.phase[2]);
+                            const float op3Idx = (0.45f + 1.15f * depth) * dyn * (0.25f + 0.75f * v.snap);
+                            const float op4Idx = (0.35f + 0.95f * depth) * dyn * (0.30f + 0.70f * v.contour);
+                            const float op2 = sine(v.phase[1] + 0.42f * (op3 * op3Idx + op4 * op4Idx));
+                            const float op2Idx = (0.55f + 1.55f * depth) * dyn * (0.22f + 0.78f * v.contour);
+                            const float core = sine(v.phase[0] + op2 * op2Idx);
+                            const float punch = 0.28f * sine(v.phase[0]) * (0.6f + 0.4f * v.snap);
+                            const float side = 0.09f * op2 * v.snap * depth;
+                            signal = 0.92f * (core + punch + side);
+                            signalR = 0.92f * (core + punch - side);
+                            stereo = true;
+                        }
+                        else if (character < 0.50f)
+                        {
+                            // DX7 Algorithm 5: Warm 1:1 Rhodes Body Pair + Sparkly High-Ratio Bell Tine Pair
+                            const float tineMul = std::max(3.5f, ratio * 2.0f);
+                            const float spreadDet = 0.0014f + 0.0022f * ((character - 0.25f) * 4.0f);
+                            const float d1 = step;
+                            const float d2 = std::min(.45f, step * 1.0f);
+                            const float d3L = std::min(.45f, step * (1.0f - spreadDet));
+                            const float d3R = std::min(.45f, step * (1.0f + spreadDet));
+                            const float d4 = std::min(.45f, step * tineMul);
+                            v.phase[0] = wrap(v.phase[0] + d1);
+                            v.phase[1] = wrap(v.phase[1] + d2);
+                            v.phase[2] = wrap(v.phase[2] + d3L);
+                            v.phase[3] = wrap(v.phase[3] + d3R);
+                            v.phase[4] = wrap(v.phase[4] + d4);
+                            // Body pair: warm fundamental that barks softly when played hard
+                            const float bodyIdx = (0.14f + 0.62f * depth) * dyn * modEnv;
+                            const float body = sine(v.phase[0] + bodyIdx * sine(v.phase[1]));
+                            // Tine pair: glassy sparkling bell strike scaling quadratically with velocity
+                            const float tineVel = (0.28f + 1.15f * vel * vel) * (0.35f + 0.95f * depth);
+                            const float tineMod = sine(v.phase[4]) * tineVel * (0.10f + 0.90f * v.snap);
+                            const float tineL = sine(v.phase[2] + tineMod);
+                            const float tineR = sine(v.phase[3] + tineMod);
+                            const float tineMix = (0.26f + 0.34f * depth) * (0.18f + 0.82f * v.snap);
+                            const float shimmer = 1.0f + 0.08f * wave;
+                            signal = 0.78f * (body + tineMix * tineL * shimmer);
+                            signalR = 0.78f * (body + tineMix * tineR * (2.0f - shimmer));
+                            stereo = true;
+                        }
+                        else if (character < 0.75f)
+                        {
+                            // DX7 Bells / Mallets / Marimba / M1 Percussive Organs
+                            const float fine = (character - 0.50f) * 4.0f;
+                            const float d1 = step;
+                            const float d2 = std::min(.45f, step * ratio);
+                            const float d3L = std::min(.45f, step * (ratio > 2.2f ? 2.0f : 1.0f) * (1.0f - 0.002f * (0.4f + fine)));
+                            const float d3R = std::min(.45f, step * (ratio > 2.2f ? 2.0f : 1.0f) * (1.0f + 0.002f * (0.4f + fine)));
+                            const float d4 = std::min(.45f, step * ratio * (fine < 0.5f ? 1.4142f : 2.0f));
+                            v.phase[0] = wrap(v.phase[0] + d1);
+                            v.phase[1] = wrap(v.phase[1] + d2);
+                            v.phase[2] = wrap(v.phase[2] + d3L);
+                            v.phase[3] = wrap(v.phase[3] + d3R);
+                            v.phase[4] = wrap(v.phase[4] + d4);
+                            const float idx1 = (0.25f + 1.35f * depth) * dyn * modEnv;
+                            const float core = sine(v.phase[0] + idx1 * sine(v.phase[1]));
+                            const float clickIdx = (0.35f + 1.45f * depth) * dyn * v.snap;
+                            const float bellL = sine(v.phase[2] + clickIdx * sine(v.phase[4]));
+                            const float bellR = sine(v.phase[3] + clickIdx * sine(v.phase[4]));
+                            const float bellAmt = 0.32f + 0.35f * depth;
+                            signal = 0.76f * (core + bellAmt * bellL * (0.25f + 0.75f * v.snap));
+                            signalR = 0.76f * (core + bellAmt * bellR * (0.25f + 0.75f * v.snap));
+                            stereo = true;
+                        }
+                        else
+                        {
+                            // DX7 Brass / Swelling Horns / FM Leads / Shimmer Pads (Feedback + Modulator Swell)
+                            const float fine = (character - 0.75f) * 4.0f;
+                            const float det = 0.0018f + 0.0035f * fine;
+                            const float d1L = std::min(.45f, step * (1.0f - det));
+                            const float d1R = std::min(.45f, step * (1.0f + det));
+                            const float d2 = std::min(.45f, step * ratio);
+                            const float d3 = std::min(.45f, step * std::min(8.0f, ratio * 2.0f));
+                            v.phase[0] = wrap(v.phase[0] + d1L);
+                            v.phase[1] = wrap(v.phase[1] + d1R);
+                            v.phase[2] = wrap(v.phase[2] + d2);
+                            v.phase[3] = wrap(v.phase[3] + d3);
+                            const float fbAmt = (0.22f + 0.55f * depth) * dyn;
+                            const float op3 = sine(v.phase[3] + fbAmt * 0.5f * (v.fmFb + v.fmFbPrev));
+                            v.fmFbPrev = v.fmFb;
+                            v.fmFb = op3;
+                            const float bloom = attack > 0.06f ? v.swell : (0.35f + 0.65f * v.contour);
+                            const float mod2 = sine(v.phase[2] + op3 * (0.35f + 0.85f * depth) * bloom);
+                            const float cIdx = (0.28f + 1.25f * depth) * dyn * bloom * (1.0f + 0.08f * wave);
+                            signal = 0.76f * sine(v.phase[0] + cIdx * mod2);
+                            signalR = 0.76f * sine(v.phase[1] + cIdx * mod2);
+                            stereo = true;
+                        }
+                        }
+                    }
+                    else if (mode == SuperSaw)
                     {
                         // Seven saws, the outer ones pulled furthest and panned widest.
                         signal = 0;
@@ -275,18 +406,28 @@ namespace PocketFM
                         v.sub -= std::floor(v.sub);
                         signal = .65f * grit + .55f * sine(v.sub);
                     }
-                    else signal = v.osc.tick(step, ratio, depth * v.contour);
+                    else signal = 0;
                     const float gain = v.velocity * v.level * env;
                     sum += signal * gain;
                     sumR += (stereo ? signalR : signal) * gain;
                     v.contour *= drop;
+                    v.snap *= snapDrop;
+                    v.swell = std::min(1.f, v.swell + swellRise);
                 }
+                const float f = mode == Wub ? base * (1 - depth * .48f * (1 - wave))
+                              : (mode == FM && depth >= 0.001f) ? std::min(.78f, base * (0.58f + 0.85f * peakDyn))
+                              : (mode == SuperSaw || mode == PhatPulse) ? std::min(.76f, base * (0.78f + 0.42f * peakDyn))
+                              : base;
                 low += f * band;
                 band += f * (sum - low - damping * band);
                 lowR += f * bandR;
                 bandR += f * (sumR - lowR - damping * bandR);
-                float outL = mode == Wub ? 2.4f * low / (1 + std::abs(low)) : low;
-                float outR = mode == Wub ? 2.4f * lowR / (1 + std::abs(lowR)) : lowR;
+                float outL = mode == Wub ? 2.4f * low / (1 + std::abs(low))
+                           : (mode == FM && depth >= 0.001f) ? 1.35f * low / (1 + 0.25f * std::abs(low))
+                           : low;
+                float outR = mode == Wub ? 2.4f * lowR / (1 + std::abs(lowR))
+                           : (mode == FM && depth >= 0.001f) ? 1.35f * lowR / (1 + 0.25f * std::abs(lowR))
+                           : lowR;
                 if (mode == StringMachine)
                 {
                     // Three delays swept by a slow and a fast LFO, a third of a cycle apart.

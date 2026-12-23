@@ -87,39 +87,208 @@ namespace Kush
             synth("Techno", "Hoover", { { "saw", 1.0f }, { "pulse", 1.0f }, { "sub", 0.6f }, { "cutoff", 0.7f }, { "resonance", 0.15f }, { "envAmount", 0.1f }, { "lfoRate", 0.6f }, { "attack", 0.05f }, { "decay", 0.5f }, { "sustain", 0.8f }, { "release", 0.25f }, { "voiceMode", mono }, { "glide", 0.35f }, { "chorus", 3.0f } });
             synth("Techno", "Steam Hiss", { { "saw", 0.0f }, { "sub", 0.0f }, { "noise", 1.0f }, { "hpf", 3.0f }, { "cutoff", 0.7f }, { "resonance", 0.4f }, { "envAmount", 0.3f }, { "attack", 0.0f }, { "decay", 0.2f }, { "sustain", 0.0f }, { "release", 0.2f }, { "voiceMode", poly }, { "chorus", 0.0f } });
 
-            const auto fm = [&](const char* name, float ratio, float depth, float cutoff, float decay, float sustain, float release)
-            {
-                synth("Pocket FM", name, { { "pocketMode", 1 }, { "fmRatio", ratio }, { "envAmount", depth },
-                    { "cutoff", cutoff }, { "attack", 0 }, { "decay", decay }, { "sustain", sustain }, { "release", release } });
-            };
-            fm("Tunnel Bass", 2, .52f, .46f, .26f, .39f, .06f);
-            fm("Glass Canopy", 3.51f, .27f, .82f, .71f, .08f, .64f);
-            fm("Sub Bloom", .5f, .24f, .36f, .42f, .75f, .14f);
-            fm("Alloy Pluck", 7, .38f, .78f, .22f, 0, .18f);
-            fm("Wire Stab", 1, .81f, .65f, .16f, .14f, .12f);
-            fm("Midnight Rail FM", 1.41f, .46f, .69f, .55f, .29f, .38f);
-
             constexpr float ratios[] { .5f, 1, 1.01f, 1.41f, 1.5f, 2, 2.01f, 2.5f, 3, 3.5f, 4, 4.2f, 5, 5.5f, 6, 7 };
-            constexpr const char* categories[] { "", "Pocket FM", "Strings", "Wub Bass" };
-            constexpr const char* endings[] { "", " FM", " Strings", " Wub" };
-            for (int mode = 1; mode <= 3; ++mode)
+            constexpr const char* categories[] { "", "", "Strings", "Wub Bass" };
+            constexpr const char* endings[] { "", "", " Strings", " Wub" };
+            for (int mode = 2; mode <= 3; ++mode)
                 for (int i = 0; i < 16; ++i)
                     for (int j = 0; j < 16; ++j)
                     {
                         const float family = (float) i / 15, length = (float) j / 15;
                         const float light = (float) ((i * 3 + j * 7) % 16) / 15;
                         const bool strings = mode == 2, bass = mode == 3;
-                        const float depth = bass ? .6f + .4f * family : strings ? .08f + .87f * family : .08f + .7f * light;
+                        const float depth = bass ? .6f + .4f * family : .08f + .87f * family;
                         const float character = bass ? (float) ((i + 4) % 9) / 8 : light;
                         Controls controls { { "pocketMode", (float) mode }, { "character", character }, { "fmRatio", ratios[i] },
                             { "cutoff", .39f + light * .48f }, { "resonance", .07f + family * (bass ? .6f : .3f) },
                             { "envAmount", depth }, { "attack", strings ? length * .81f : .02f },
-                            { "decay", .1f + length * .72f }, { "sustain", (bass || strings ? .58f : .04f) + length * .39f },
-                            { "release", .04f + length * (strings ? .85f : bass ? .14f : .38f) },
-                            { "volume", bass ? -9.f : strings ? -4.f : -6.f } };
+                            { "decay", .1f + length * .72f }, { "sustain", .58f + length * .39f },
+                            { "release", .04f + length * (strings ? .85f : .14f) },
+                            { "volume", bass ? -9.f : -4.f } };
                         all.push_back({ categories[mode], juce::String(families[i]) + " " + styles[j] + endings[mode],
                                         AnalogSynth::xmlTypeName, std::move(controls) });
                     }
+
+            // Classic FM (4-Op TX81Z / DX7): 100 iconic FM archetypes x 9 dynamic variations = 900 categorized sounds!
+            struct ClassicFmRecipe
+            {
+                const char* category;
+                const char* name;
+                float algo;     // <0.25 TX81Z Bass, <0.50 DX7 E.Piano/Tines, <0.75 Bells/Mallets/Organs, >=0.75 Brass/Leads/Pads
+                float ratio;    // 0.5..8.0
+                float depth;    // FM modulation index
+                float cutoff, resonance, attack, decay, sustain, release, volume;
+            };
+            constexpr ClassicFmRecipe classicFm[] {
+                // --- BASS (12 iconic TX81Z / DX7 / House / Garage / Amapiano FM basses) ---
+                { "Bass", "Lately Bass",        .06f, 2.0f,  .78f, .52f, .16f, .00f, .24f, .38f, .08f, -3.f },
+                { "Bass", "Solid Bass",         .16f, 2.0f,  .74f, .56f, .18f, .00f, .22f, .34f, .07f, -3.f },
+                { "Bass", "TX81Z Sub",          .04f, 1.0f,  .54f, .40f, .10f, .00f, .30f, .56f, .10f, -2.f },
+                { "Bass", "Garage Rubber",      .18f, 1.5f,  .82f, .54f, .24f, .00f, .20f, .28f, .07f, -3.f },
+                { "Bass", "TX81Z Slap",         .20f, 3.0f,  .88f, .68f, .20f, .00f, .16f, .18f, .06f, -3.f },
+                { "Bass", "Donk FM",            .22f, 2.0f,  .90f, .64f, .34f, .00f, .14f, .05f, .06f, -3.f },
+                { "Bass", "DX7 Bass 1",         .08f, 1.0f,  .68f, .58f, .14f, .00f, .26f, .42f, .09f, -3.f },
+                { "Bass", "M1 Organ Bass",      .60f, 2.0f,  .66f, .62f, .12f, .00f, .18f, .44f, .06f, -3.f },
+                { "Bass", "Amapiano Log Drum",  .10f, 1.0f,  .86f, .48f, .28f, .00f, .17f, .06f, .08f, -2.f },
+                { "Bass", "Berlin FM Sub",      .05f, 1.5f,  .62f, .44f, .22f, .00f, .34f, .60f, .12f, -3.f },
+                { "Bass", "Acid FM Growl",      .23f, 2.5f,  .94f, .50f, .48f, .00f, .22f, .26f, .09f, -4.f },
+                { "Bass", "Funk Finger FM",     .15f, 1.0f,  .64f, .54f, .16f, .00f, .28f, .32f, .08f, -3.f },
+                { "Bass", "Tunnel Bass",        .16f, 2.0f,  .52f, .46f, .10f, .00f, .26f, .39f, .06f, -3.f },
+
+                // --- KEYS (12 iconic DX7 Sparkly Electric Pianos, Tines & Clavs) ---
+                { "Keys", "DX7 E.Piano 1",      .30f, 7.0f,  .68f, .78f, .06f, .00f, .52f, .24f, .42f, -3.f },
+                { "Keys", "Sparkly Tine EP",    .34f, 7.0f,  .84f, .88f, .08f, .00f, .48f, .22f, .46f, -3.f },
+                { "Keys", "Crystal Suitcase EP",.40f, 7.0f,  .76f, .84f, .06f, .00f, .56f, .28f, .52f, -3.f },
+                { "Keys", "Full Tines 80s",     .36f, 6.0f,  .72f, .82f, .05f, .00f, .60f, .30f, .48f, -3.f },
+                { "Keys", "Velvet DX Rhodes",   .28f, 3.5f,  .56f, .68f, .08f, .00f, .54f, .26f, .38f, -3.f },
+                { "Keys", "Dream Bell EP",      .44f, 7.0f,  .88f, .90f, .10f, .00f, .64f, .20f, .62f, -3.f },
+                { "Keys", "Wurlitzer Bite FM",  .27f, 2.0f,  .66f, .72f, .16f, .00f, .40f, .24f, .26f, -3.f },
+                { "Keys", "FM Clavinet",        .68f, 3.0f,  .82f, .86f, .18f, .00f, .18f, .06f, .12f, -3.f },
+                { "Keys", "Glass Celeste EP",   .46f, 7.5f,  .86f, .92f, .08f, .00f, .44f, .12f, .50f, -3.f },
+                { "Keys", "Neon Lounge EP",     .38f, 5.0f,  .64f, .76f, .10f, .00f, .58f, .32f, .44f, -3.f },
+                { "Keys", "Dyno Tine EP",       .32f, 6.5f,  .80f, .86f, .12f, .00f, .46f, .22f, .36f, -3.f },
+                { "Keys", "Midnight Rhodes FM", .42f, 4.0f,  .58f, .64f, .08f, .01f, .62f, .34f, .52f, -3.f },
+
+                // --- BELLS (10 iconic DX7 Tubular Bells, Chimes, Vibes & Music Boxes) ---
+                { "Bells", "Tubular Bells DX",  .54f, 3.5f,  .86f, .90f, .06f, .00f, .72f, .08f, .78f, -4.f },
+                { "Bells", "Crystal Chimes",    .58f, 5.5f,  .82f, .94f, .08f, .00f, .60f, .05f, .72f, -4.f },
+                { "Bells", "Glass Bell Tower",  .52f, 2.76f, .88f, .88f, .10f, .00f, .78f, .10f, .82f, -4.f },
+                { "Bells", "Fairy Music Box",   .62f, 7.0f,  .70f, .92f, .04f, .00f, .38f, .00f, .45f, -4.f },
+                { "Bells", "Ice Glockenspiel",  .56f, 4.2f,  .76f, .95f, .06f, .00f, .46f, .00f, .58f, -4.f },
+                { "Bells", "FM Vibraphone",     .64f, 3.0f,  .52f, .76f, .06f, .00f, .64f, .18f, .60f, -3.f },
+                { "Bells", "Temple Gong FM",    .51f, 1.41f, .92f, .82f, .14f, .01f, .88f, .12f, .86f, -4.f },
+                { "Bells", "Celesta Sparkle",   .48f, 7.0f,  .78f, .92f, .06f, .00f, .42f, .08f, .52f, -3.f },
+                { "Bells", "Frost Bell Chime",  .60f, 6.0f,  .80f, .90f, .12f, .00f, .56f, .06f, .68f, -4.f },
+                { "Bells", "Cathedral Carillon",.55f, 2.82f, .90f, .86f, .08f, .00f, .82f, .10f, .85f, -4.f },
+
+                // --- PLUCKS (9 iconic DX7 Marimba, Kalimba, Steel Pan & Woody Mallets) ---
+                { "Plucks", "Bamboo Marimba",   .66f, 4.0f,  .64f, .78f, .08f, .00f, .20f, .00f, .18f, -3.f },
+                { "Plucks", "FM Kalimba",       .62f, 3.5f,  .70f, .82f, .10f, .00f, .24f, .00f, .24f, -3.f },
+                { "Plucks", "Steel Pan FM",     .57f, 2.0f,  .76f, .84f, .14f, .00f, .32f, .04f, .30f, -3.f },
+                { "Plucks", "Woody Perc Pluck", .68f, 3.0f,  .62f, .70f, .16f, .00f, .16f, .00f, .14f, -3.f },
+                { "Plucks", "Harp Tine Pluck",  .35f, 5.0f,  .66f, .86f, .06f, .00f, .34f, .00f, .38f, -3.f },
+                { "Plucks", "Crystal Pizzicato",.59f, 4.5f,  .72f, .88f, .10f, .00f, .18f, .00f, .20f, -3.f },
+                { "Plucks", "Muted Funk Guitar",.70f, 2.0f,  .74f, .74f, .18f, .00f, .15f, .00f, .12f, -3.f },
+                { "Plucks", "Koto String FM",   .63f, 2.5f,  .80f, .84f, .12f, .00f, .26f, .00f, .28f, -3.f },
+                { "Plucks", "Log Mallet Pluck", .12f, 1.5f,  .72f, .62f, .20f, .00f, .18f, .00f, .16f, -3.f },
+
+                // --- LEADS (10 dynamic FM solo & synth leads) ---
+                { "Leads", "Lately Lead",       .21f, 2.0f,  .80f, .76f, .20f, .00f, .44f, .68f, .22f, -4.f },
+                { "Leads", "Glass Bell Lead",   .39f, 5.0f,  .76f, .86f, .12f, .00f, .48f, .62f, .34f, -4.f },
+                { "Leads", "Singing FM Lead",   .80f, 1.0f,  .68f, .74f, .16f, .03f, .52f, .78f, .30f, -4.f },
+                { "Leads", "Cyber Sync Lead",   .92f, 3.0f,  .88f, .82f, .28f, .00f, .40f, .72f, .20f, -4.f },
+                { "Leads", "80s Fusion Lead",   .82f, 2.0f,  .74f, .78f, .18f, .02f, .46f, .76f, .26f, -4.f },
+                { "Leads", "Metallic Acid Lead",.24f, 3.5f,  .92f, .68f, .46f, .00f, .28f, .48f, .18f, -4.f },
+                { "Leads", "Soft Whistle FM",   .78f, 1.0f,  .42f, .72f, .10f, .05f, .54f, .84f, .36f, -3.f },
+                { "Leads", "Harmonic Saw Lead", .88f, 1.0f,  .84f, .80f, .22f, .00f, .44f, .74f, .24f, -4.f },
+                { "Leads", "Neon Solo FM",      .86f, 2.0f,  .78f, .84f, .16f, .01f, .48f, .70f, .28f, -4.f },
+                { "Leads", "Velocity Bite Lead",.94f, 1.5f,  .86f, .78f, .26f, .00f, .38f, .66f, .22f, -4.f },
+
+                // --- BRASS (8 iconic DX7 Swelling Brass & Synth Horns) ---
+                { "Brass", "DX7 Brass 1",       .78f, 1.0f,  .78f, .76f, .14f, .09f, .50f, .76f, .26f, -4.f },
+                { "Brass", "80s Fanfare Brass", .84f, 1.0f,  .86f, .82f, .16f, .11f, .48f, .78f, .30f, -4.f },
+                { "Brass", "Flugelhorn FM",     .76f, 1.0f,  .56f, .64f, .10f, .12f, .54f, .72f, .28f, -3.f },
+                { "Brass", "Velvet Horn Swell", .82f, 2.0f,  .68f, .68f, .12f, .18f, .60f, .82f, .38f, -4.f },
+                { "Brass", "Funk Stab Brass",   .88f, 1.0f,  .88f, .84f, .18f, .02f, .26f, .30f, .14f, -4.f },
+                { "Brass", "Poly FM Brass",     .86f, 2.0f,  .76f, .78f, .14f, .08f, .46f, .74f, .28f, -4.f },
+                { "Brass", "Muted Trumpet FM",  .90f, 3.0f,  .66f, .70f, .24f, .06f, .42f, .64f, .20f, -4.f },
+                { "Brass", "Synth Horn Section",.80f, 1.5f,  .74f, .74f, .14f, .14f, .56f, .80f, .34f, -4.f },
+
+                // --- ORGANS (8 iconic M1 House & Classic FM Organs) ---
+                { "Organs", "M1 House Organ",   .65f, 2.0f,  .72f, .80f, .10f, .00f, .22f, .64f, .10f, -3.f },
+                { "Organs", "Percussive Jazz",  .68f, 3.0f,  .66f, .78f, .08f, .00f, .18f, .76f, .08f, -3.f },
+                { "Organs", "Rave Organ Stab",  .66f, 2.0f,  .84f, .84f, .16f, .00f, .20f, .28f, .12f, -3.f },
+                { "Organs", "Gospel Drawbar FM",.72f, 2.0f,  .62f, .76f, .08f, .00f, .34f, .88f, .14f, -3.f },
+                { "Organs", "Garage B3 Organ",  .64f, 1.5f,  .70f, .74f, .12f, .00f, .24f, .70f, .10f, -3.f },
+                { "Organs", "Hollow Pipe FM",   .70f, 3.0f,  .56f, .72f, .10f, .02f, .40f, .90f, .18f, -3.f },
+                { "Organs", "Click Tonewheel",  .67f, 4.0f,  .68f, .80f, .10f, .00f, .16f, .80f, .08f, -3.f },
+                { "Organs", "Deep Church FM",   .74f, 1.0f,  .60f, .66f, .08f, .03f, .50f, .92f, .28f, -3.f },
+
+                // --- STABS (8 club-ready FM chord stabs) ---
+                { "Stabs", "Rave FM Stab",      .22f, 2.0f,  .86f, .78f, .22f, .00f, .20f, .04f, .18f, -4.f },
+                { "Stabs", "Garage Chord Stab", .66f, 2.0f,  .78f, .76f, .16f, .00f, .22f, .06f, .20f, -4.f },
+                { "Stabs", "Detroit Chord FM",  .38f, 3.0f,  .74f, .72f, .20f, .00f, .26f, .10f, .28f, -4.f },
+                { "Stabs", "Metallic Tech Stab",.56f, 2.5f,  .90f, .82f, .28f, .00f, .18f, .00f, .18f, -4.f },
+                { "Stabs", "House Piano Stab",  .32f, 5.0f,  .80f, .86f, .10f, .00f, .24f, .08f, .20f, -3.f },
+                { "Stabs", "Crystal Hit Stab",  .58f, 4.0f,  .84f, .88f, .14f, .00f, .22f, .04f, .24f, -4.f },
+                { "Stabs", "Warehouse FM Chord",.90f, 1.5f,  .82f, .68f, .26f, .00f, .28f, .08f, .24f, -4.f },
+                { "Stabs", "Dub Chord FM",      .42f, 2.0f,  .68f, .60f, .24f, .00f, .30f, .06f, .34f, -4.f },
+
+                // --- PADS (8 lush evolving DX7 glass & shimmer pads) ---
+                { "Pads", "Crystal Cloud Pad",  .46f, 7.0f,  .66f, .78f, .08f, .52f, .80f, .84f, .76f, -4.f },
+                { "Pads", "Ice Choir FM",       .86f, 2.0f,  .62f, .72f, .10f, .60f, .84f, .88f, .80f, -4.f },
+                { "Pads", "Orbital Shimmer Pad",.48f, 5.5f,  .72f, .82f, .10f, .48f, .78f, .82f, .78f, -4.f },
+                { "Pads", "Aurora Bell Pad",    .60f, 3.5f,  .64f, .80f, .08f, .58f, .86f, .86f, .84f, -4.f },
+                { "Pads", "Velvet DX Pad",      .80f, 1.0f,  .54f, .64f, .08f, .64f, .88f, .90f, .82f, -4.f },
+                { "Pads", "Glass Horizon Pad",  .44f, 6.0f,  .70f, .84f, .08f, .50f, .80f, .84f, .74f, -4.f },
+                { "Pads", "Cosmic Tine Pad",    .42f, 7.0f,  .74f, .80f, .12f, .46f, .76f, .80f, .78f, -4.f },
+                { "Pads", "Deep Warmth FM",     .78f, 1.0f,  .48f, .56f, .10f, .70f, .90f, .92f, .86f, -4.f },
+
+                // --- STRINGS (5 lush DX7 synth strings) ---
+                { "Strings", "Warm DX Strings",     .82f, 1.0f, .58f, .68f, .08f, .38f, .74f, .88f, .60f, -4.f },
+                { "Strings", "Glass Ensemble FM",   .88f, 2.0f, .64f, .78f, .08f, .42f, .76f, .86f, .66f, -4.f },
+                { "Strings", "Bow Shimmer Strings", .86f, 1.5f, .62f, .74f, .10f, .34f, .70f, .84f, .58f, -4.f },
+                { "Strings", "Velvet Synth Strings",.79f, 1.0f, .52f, .64f, .08f, .46f, .80f, .90f, .68f, -4.f },
+                { "Strings", "Celestial Choir Str", .90f, 3.0f, .66f, .80f, .10f, .50f, .82f, .88f, .74f, -4.f },
+
+                // --- SEQUENCES (5 punchy dynamic FM arps & step sequences) ---
+                { "Sequences", "Clockwork FM Seq",  .62f, 3.0f, .78f, .80f, .18f, .00f, .16f, .04f, .12f, -3.f },
+                { "Sequences", "Bouncing Tine Seq", .34f, 6.0f, .76f, .84f, .12f, .00f, .20f, .06f, .16f, -3.f },
+                { "Sequences", "Sub Pluck Seq",     .14f, 2.0f, .80f, .58f, .22f, .00f, .18f, .08f, .10f, -3.f },
+                { "Sequences", "Acid Step FM",      .23f, 2.5f, .88f, .54f, .42f, .00f, .18f, .06f, .10f, -4.f },
+                { "Sequences", "Liquid Arp FM",     .58f, 4.0f, .74f, .82f, .20f, .00f, .22f, .04f, .18f, -3.f },
+
+                // --- TEXTURES (5 evolving crystalline FM textures) ---
+                { "Textures", "Ice Crystal Drone",  .56f, 4.2f, .76f, .84f, .14f, .72f, .92f, .84f, .88f, -4.f },
+                { "Textures", "Shimmering Mist FM", .47f, 7.0f, .72f, .86f, .10f, .68f, .90f, .86f, .90f, -4.f },
+                { "Textures", "Metallic Wind FM",   .94f, 2.76f,.82f, .76f, .28f, .76f, .92f, .82f, .90f, -4.f },
+                { "Textures", "Space Bell Texture", .54f, 3.5f, .84f, .88f, .12f, .54f, .88f, .78f, .88f, -4.f },
+                { "Textures", "Ethereal Glass",     .45f, 6.5f, .70f, .88f, .08f, .62f, .90f, .86f, .88f, -4.f },
+            };
+            static_assert(std::size(classicFm) == 101);
+            struct FmStyle { const char* word; float cutoff, res, depth, ratioMul, attack, decay, sustain, release; };
+            constexpr FmStyle fmStyles[] {
+                { "",        0.00f,  0.00f,  0.00f, 1.00f,  0.00f,  0.00f,  0.00f,  0.00f },
+                { "Bright",  0.14f,  0.04f,  0.12f, 1.00f,  0.00f,  0.00f,  0.00f,  0.00f },
+                { "Warm",   -0.14f, -0.04f, -0.10f, 1.00f,  0.02f,  0.08f,  0.08f,  0.08f },
+                { "Punch",   0.06f,  0.10f,  0.18f, 1.00f, -1.00f, -0.25f, -0.20f, -0.20f },
+                { "Sparkle", 0.16f,  0.02f,  0.14f, 1.50f,  0.00f,  0.04f,  0.00f,  0.10f },
+                { "Deep",   -0.18f,  0.06f,  0.08f, 0.50f,  0.00f,  0.10f,  0.12f,  0.06f },
+                { "Tight",   0.04f,  0.06f,  0.06f, 1.00f, -1.00f, -0.45f, -0.45f, -0.45f },
+                { "Wide",    0.04f,  0.00f,  0.05f, 1.00f,  0.04f,  0.16f,  0.10f,  0.24f },
+                { "Pumping", 0.05f,  0.04f,  0.08f, 1.00f,  0.00f,  0.00f,  0.00f,  0.00f },
+            };
+            int fmNum = 0;
+            for (const auto& r : classicFm)
+            {
+                ++fmNum;
+                for (const auto& st : fmStyles)
+                {
+                    const auto shape = [](float val, float by) { return juce::jlimit(0.f, 1.f, by < 0 ? val * (1.f + by) : val + by); };
+                    const bool pumping = juce::String(st.word) == "Pumping";
+                    const float ratio = juce::jlimit(0.5f, 8.0f, r.ratio * st.ratioMul);
+                    Controls controls {
+                        { "pocketMode", (float) PocketFM::FM },
+                        { "character", r.algo },
+                        { "fmRatio", ratio },
+                        { "cutoff", shape(r.cutoff, st.cutoff) },
+                        { "resonance", juce::jlimit(0.f, 0.85f, r.resonance + st.res) },
+                        { "envAmount", shape(r.depth, st.depth) },
+                        { "attack", st.attack < 0 ? 0.f : shape(r.attack, st.attack) },
+                        { "decay", shape(r.decay, st.decay) },
+                        { "sustain", shape(r.sustain, st.sustain) },
+                        { "release", shape(r.release, st.release) },
+                        { "volume", r.volume },
+                    };
+                    if (pumping)
+                    {
+                        controls.push_back({ "pump", .75f });
+                        controls.push_back({ "pumpRate", fmNum % 3 == 0 ? 1.f : 0.f });
+                    }
+                    const auto name = juce::String(st.word).isEmpty() ? juce::String(r.name) : juce::String(st.word) + " " + r.name;
+                    all.push_back({ pumping ? "Pumping" : r.category, name, AnalogSynth::xmlTypeName, std::move(controls) });
+                }
+            }
 
             // The newer engines, by type. Each recipe has variations, and a pumping version in "Pumping".
             struct Recipe
@@ -179,13 +348,6 @@ namespace Kush
                 { "Keys", "Glass Harp", M::Karplus, .9f, 0, .95f, .6f, 0, .9f, 1, .8f },
                 { "Sequences", "Pluck Sequence", M::Karplus, .6f, .3f, .3f, .6f, 0, .9f, 1, .15f },
                 { "Textures", "Rain Strings", M::Karplus, .7f, .05f, 1, 1, 0, .9f, 1, 1 },
-                // Pocket FM, filed by type: depth is the growl, ratio the colour.
-                { "Keys", "FM Bell Keys", M::FM, .85f, 0, .35f, 0, 0, .7f, .1f, .6f, 0, 3.5f },
-                { "Keys", "FM Electric Keys", M::FM, .7f, 0, .3f, 0, 0, .55f, .2f, .35f, 0, 1 },
-                { "Bass", "FM Rubber Bass", M::FM, .45f, .1f, .6f, 0, 0, .25f, .5f, .08f, -7, 1 },
-                { "Plucks", "FM Marimba", M::FM, .8f, 0, .3f, 0, 0, .3f, 0, .2f, 0, 4 },
-                { "Leads", "FM Reed Lead", M::FM, .65f, .1f, .55f, 0, .05f, .5f, .8f, .2f, 0, 2 },
-                { "Textures", "FM Glass Cloud", M::FM, .9f, 0, .2f, 0, .7f, .9f, .9f, .9f, 0, 7 },
             };
             struct Variation { const char* word; float cutoff, resonance, depth, character, attack, decay, sustain, release; };
             constexpr Variation variations[] {
@@ -236,8 +398,8 @@ namespace Kush
                                             { "glide", (float) p.glide }, { "noise", (float) p.noise } });
 
             // Bring each type together in one bank, whichever engine plays it. Drums keep their order.
-            static const juce::StringArray order { "Techno", "Pumping", "Bass", "Leads", "Stabs", "Plucks", "Keys", "Pads", "Strings",
-                                                   "Brass", "Organs", "Sequences", "Textures", "Pocket FM", "Wub Bass", "Sampled" };
+            static const juce::StringArray order { "Techno", "Pumping", "Bass", "Leads", "Stabs", "Plucks", "Bells", "Keys", "Pads", "Strings",
+                                                   "Brass", "Organs", "Sequences", "Textures", "Wub Bass", "Sampled" };
             const auto rank = [](const Sound& s) { return s.drums ? -1 : order.contains(s.category) ? order.indexOf(s.category) : order.size(); };
             std::stable_sort(all.begin(), all.end(), [&](const Sound& a, const Sound& b) { return rank(a) < rank(b); });
             return all;
@@ -288,7 +450,7 @@ namespace Kush
     {
         if (sound.drums) return sound.category == "Pulse 16" ? "Pulse 16" : sound.category == "Break slicer" ? "Slicer" : "Drum Kit";
         if (sound.instrument == KeySampler::xmlTypeName) return "Sampler";
-        static const char* names[] { "Analog", "Pocket FM", "Pocket Strings", "Wub", "Super Saw", "Phat Pulse", "String Machine", "Karplus" };
+        static const char* names[] { "Analog", "Classic FM", "Pocket Strings", "Wub", "Super Saw", "Phat Pulse", "String Machine", "Karplus" };
         for (auto& [id, value] : sound.controls)
             if (id == "pocketMode")
                 return names[juce::jlimit(0, 7, juce::roundToInt(value))];
@@ -297,8 +459,8 @@ namespace Kush
 
     juce::StringArray enginesFor(bool drums)
     {
-        static const juce::StringArray order { "Drum Kit", "Pulse 16", "Super Saw", "Phat Pulse", "String Machine", "Karplus",
-                                               "Analog", "Pocket FM", "Pocket Strings", "Wub", "Sampler" };
+        static const juce::StringArray order { "Drum Kit", "Pulse 16", "Classic FM", "Super Saw", "Phat Pulse", "String Machine", "Karplus",
+                                               "Analog", "Pocket Strings", "Wub", "Sampler" };
         juce::StringArray result;
         for (auto& engine : order)
             for (auto& s : sounds())

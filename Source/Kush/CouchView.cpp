@@ -292,6 +292,29 @@ namespace Kush
 
     void CouchView::routeButton(Button b, bool down)
     {
+        if (!dispatchingPointer)
+        {
+            if (!down && stickPointerButton && *stickPointerButton == b)
+            {
+                stickPointerButton.reset();
+                stickPointerIdle = 0.0;
+                dispatchingPointer = true;
+                releasePointer();
+                dispatchingPointer = false;
+                return;
+            }
+            if (down && stickPointerActive && (b == Button::A || b == Button::R3 || b == Button::X))
+            {
+                stickPointerButton = b;
+                stickPointerIdle = 0.0;
+                dispatchingPointer = true;
+                pointerDownCanvas(stickPointer, b == Button::X);
+                dispatchingPointer = false;
+                return;
+            }
+            if (down && b >= Button::Up && b <= Button::Right)
+                stickPointerActive = false;
+        }
         if (title)
         {
             if (down && b == Button::Y && couch.onToggleFullScreen)
@@ -300,6 +323,50 @@ namespace Kush
             return;
         }
         couch.button(b, down);
+    }
+
+    void CouchView::tickStickPointer(double seconds, Sticks& sticks)
+    {
+        // On the Auto page (outside menus), the right stick drives live parameter automation.
+        if (!title && !couch.isMenuOpen() && !couch.browsing && !session.capturing() && couch.page() == Couch::Page::Auto)
+        {
+            if (stickPointerButton)
+            {
+                stickPointerButton.reset();
+                dispatchingPointer = true;
+                releasePointer();
+                dispatchingPointer = false;
+            }
+            stickPointerActive = false;
+            return;
+        }
+
+        const float rx = sticks.rightX, ry = sticks.rightY;
+        sticks.rightX = sticks.rightY = 0.0f;
+        const float mag = std::hypot(rx, ry);
+        if (mag > 0.001f)
+        {
+            stickPointerActive = true;
+            stickPointerIdle = 0.0;
+            const float speed = (180.0f + 680.0f * mag * mag) * (float) seconds;
+            stickPointer.x = juce::jlimit(0.0f, kWidth, stickPointer.x + rx * speed);
+            stickPointer.y = juce::jlimit(0.0f, kHeight, stickPointer.y - ry * speed);
+            if (drag)
+            {
+                dispatchingPointer = true;
+                drag(stickPointer);
+                dispatchingPointer = false;
+            }
+        }
+        else if (stickPointerActive)
+        {
+            if (stickPointerButton)
+                stickPointerIdle = 0.0;
+            else if (std::hypot(sticks.leftX, sticks.leftY) > 0.35f)
+                stickPointerActive = false;
+            else if ((stickPointerIdle += seconds) > 6.0)
+                stickPointerActive = false;
+        }
     }
 
     void CouchView::timerCallback()
@@ -311,6 +378,7 @@ namespace Kush
         sticks.rightY = juce::jlimit(-1.0f, 1.0f, sticks.rightY + key('i') - key('k'));
         sticks.rightX = juce::jlimit(-1.0f, 1.0f, sticks.rightX + key('l') - key('j'));
         pollKeyboard();
+        tickStickPointer(seconds, sticks);
         {
             const juce::ScopedLock lock(midiLock);
             incoming.swap(pendingMidi);
@@ -377,7 +445,7 @@ namespace Kush
     }
 
     bool CouchView::keyStateChanged(bool) { pollKeyboard(); return false; }
-    void CouchView::focusLost(FocusChangeType) { releasePointer(); pollKeyboard(); }
+    void CouchView::focusLost(FocusChangeType) { stickPointerButton.reset(); releasePointer(); pollKeyboard(); }
 
     juce::AffineTransform CouchView::layoutTransform() const
     {
@@ -408,16 +476,20 @@ namespace Kush
 
     void CouchView::pointerDown(Point position, bool right)
     {
+        pointerDownCanvas(position.transformedBy(layoutTransform().inverted()), right);
+    }
+
+    void CouchView::pointerDownCanvas(Point point, bool right)
+    {
         releasePointer();
         if (title)
         {
-            if (fullScreenButton.contains(position.transformedBy(layoutTransform().inverted())) && couch.onToggleFullScreen)
+            if (fullScreenButton.contains(point) && couch.onToggleFullScreen)
                 couch.onToggleFullScreen();
             else title.reset();
             repaint();
             return;
         }
-        const auto point = position.transformedBy(layoutTransform().inverted());
         for (auto it = targets.rbegin(); it != targets.rend(); ++it)
             if (it->bounds.contains(point))
             {
@@ -430,6 +502,9 @@ namespace Kush
     void CouchView::mouseDown(const juce::MouseEvent& e)
     {
         grabKeyboardFocus();
+        const auto canvas = e.position.transformedBy(layoutTransform().inverted());
+        stickPointer = { juce::jlimit(0.0f, kWidth, canvas.x), juce::jlimit(0.0f, kHeight, canvas.y) };
+        stickPointerActive = false;
         pointerDown(e.position, e.mods.isPopupMenu());
     }
 
@@ -443,6 +518,8 @@ namespace Kush
     void CouchView::mouseMove(const juce::MouseEvent& e)
     {
         const auto point = e.position.transformedBy(layoutTransform().inverted());
+        stickPointer = { juce::jlimit(0.0f, kWidth, point.x), juce::jlimit(0.0f, kHeight, point.y) };
+        stickPointerActive = false;
         const bool clickable = title || std::any_of(targets.begin(), targets.end(),
             [point](const Target& target) { return target.bounds.contains(point); });
         setMouseCursor(clickable ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
@@ -499,6 +576,7 @@ namespace Kush
             paintButton(g, Button::Y, fullScreenButton.getX() + 12, fullScreenButton.getCentreY());
             text(g, full ? "Exit full screen" : "Full screen", fullScreenButton.withTrimmedLeft(54), 23, juce::Colours::white, juce::Justification::centredLeft, true);
             g.endTransparencyLayer();
+            paintStickPointer(g);
             return;
         }
 
@@ -554,6 +632,7 @@ namespace Kush
             paintLibrary(g, page);
             fx.paintMotes(g, intensity);
             paintFooter(g);
+            paintStickPointer(g);
             return;
         }
         if (couch.loopPage())
@@ -676,6 +755,7 @@ namespace Kush
                 buttonTarget(box, button);
                 text(g, pads.label(button) + (stop ? "   Finish" : "   Cancel"), box, 21, kText, juce::Justification::centred, true);
             }
+            paintStickPointer(g);
             return;
         }
         paintFooter(g);
@@ -711,6 +791,39 @@ namespace Kush
             g.fillRoundedRectangle(box, 26);
             text(g, message, box.reduced(22.0f, 0.0f), 24, kBack, juce::Justification::centred, true);
         }
+        paintStickPointer(g);
+    }
+
+    void CouchView::paintStickPointer(juce::Graphics& g)
+    {
+        if (!stickPointerActive)
+            return;
+        const float intensity = couch.visualIntensity();
+        const auto& spec = kThemeSpecs[(size_t) juce::jlimit(0, (int) kThemeSpecs.size() - 1, couch.theme())];
+        const Target* hovered = nullptr;
+        if (!title)
+        {
+            for (auto it = targets.rbegin(); it != targets.rend(); ++it)
+                if (it->bounds.contains(stickPointer))
+                {
+                    if (it->bounds.getWidth() < 1000.0f || it->bounds.getHeight() < 500.0f)
+                        hovered = &*it;
+                    break;
+                }
+        }
+        else if (fullScreenButton.contains(stickPointer))
+        {
+            g.setColour(kLeaf.withAlpha(0.7f));
+            g.drawRoundedRectangle(fullScreenButton.expanded(2.0f), 26.0f, 2.5f);
+        }
+        const juce::Colour hoverCol = couch.isWizard() ? juce::Colour(0xff9f78ff) : juce::Colour(0xff7cff3b);
+        if (hovered != nullptr)
+        {
+            g.setColour(hoverCol.withAlpha(0.55f));
+            g.drawRoundedRectangle(hovered->bounds.expanded(2.0f), 10.0f, 2.2f);
+        }
+        ModeGraphics::paintModePointer(g, stickPointer, couch.isWizard(), hovered != nullptr || (title && fullScreenButton.contains(stickPointer)),
+                                       stickPointerButton.has_value(), reactor, kLeaf, juce::Colour(spec.prism), kBack, intensity);
     }
 
     void CouchView::paintHeader(juce::Graphics& g)
@@ -885,7 +998,33 @@ namespace Kush
             paintButton(g, b, right, y);
             right -= 18;
         }
-        if (couch.page() != Couch::Page::Scenes || couch.isMenuOpen())
+        if (couch.isMenuOpen())
+            return;
+
+        // Compact clickable Undo / Redo pills (workaround for L3 / R3 when using the right-stick pointer).
+        // Registered BEFORE the Scene/Song switch so Scene/Song remain the last two targets on Scenes.
+        const float switchSpace = couch.page() == Couch::Page::Scenes ? 196.0f : 0.0f;
+        const float historyRight = right - switchSpace;
+        if (!couch.browsing && historyRight - x >= 118.0f)
+        {
+            const Area redoPill { historyRight - 56.0f, y - 16.0f, 52.0f, 32.0f };
+            const Area undoPill { redoPill.getX() - 58.0f, y - 16.0f, 52.0f, 32.0f };
+            for (const bool isRedo : { false, true })
+            {
+                const auto& pill = isRedo ? redoPill : undoPill;
+                const bool available = isRedo ? session.canRedo() : session.canUndo();
+                g.setColour(available ? kCell : kPanel.withAlpha(0.75f));
+                g.fillRoundedRectangle(pill, 9.0f);
+                text(g, isRedo ? "Redo" : "Undo", pill, 15.0f, available ? kText : kDim.withAlpha(0.55f), juce::Justification::centred, available);
+                targets.push_back({ pill, [this, isRedo](Point, bool)
+                {
+                    if (isRedo) couch.redoAction();
+                    else couch.undoAction();
+                } });
+            }
+        }
+
+        if (couch.page() != Couch::Page::Scenes)
             return;
 
         // What Start plays: one scene, or all of them in order.
@@ -1387,19 +1526,29 @@ namespace Kush
         text(g, session.mixer(couch.track()).name, top.withTrimmedLeft(72).withWidth(106), 27, colour, juce::Justification::centredLeft, true);
         paintButton(g, Button::RB, top.getX() + 180, top.getCentreY());
         text(g, displayName(session.getGroove().tracks[(size_t) couch.track()].sound), top.withTrimmedLeft(236).withWidth(330), 20, kDim);
-        if (couch.isRecording())
+        // Prominent clickable Record pill (workaround for R3 on Jam when using the right-stick pointer)
+        const Area recBtn { top.getRight() - 164.0f, top.getCentreY() - 19.0f, 164.0f, 38.0f };
+        const bool recOn = couch.isRecording();
+        g.setColour(recOn ? kRecord.withAlpha(0.85f + 0.15f * reactor.kickPulse) : kPanel);
+        g.fillRoundedRectangle(recBtn, 11.0f);
+        g.setColour(recOn ? kRecord.brighter(0.25f) : kRecord.withAlpha(0.55f));
+        g.drawRoundedRectangle(recBtn, 11.0f, 1.5f);
+        Icons::transportState(g, { recBtn.getX() + 12.0f, recBtn.getCentreY() - 7.5f, 15.0f, 15.0f }, true, true, recOn ? kText : kRecord);
+        text(g, recOn ? "Stop Rec" : "Record", recBtn.withTrimmedLeft(32.0f), 19.0f, recOn ? kText : kText.withAlpha(0.9f), juce::Justification::centredLeft, true);
+        targets.push_back({ recBtn, [this](Point, bool) { couch.toggleRecording(); } });
+
+        const Area tipArea = top.withTrimmedRight(176.0f);
+        if (recOn)
         {
-            const auto recLabel = "Recording   /   Scene " + juce::String(session.getScene() + 1);
-            const float rw = juce::GlyphArrangement::getStringWidth(font(20, true), recLabel);
-            Icons::transportState(g, { top.getRight() - rw - 24.0f, top.getCentreY() - 8.0f, 16.0f, 16.0f }, true, true, kRecord);
-            text(g, recLabel, top, 20, kRecord, juce::Justification::centredRight, true);
+            const auto recLabel = "Scene " + juce::String(session.getScene() + 1) + " live capture";
+            text(g, recLabel, tipArea, 19, kRecord, juce::Justification::centredRight, true);
         }
         else
         {
             const juce::String tip = couch.isDrums() ? "More pads" : "Octave";
             const float tw = juce::GlyphArrangement::getStringWidth(font(20), tip);
-            Icons::thumbstick(g, { top.getRight() - tw - 44.0f, top.getCentreY() - 14.0f, 28.0f, 28.0f }, false, kDim, kLeaf);
-            text(g, tip, top, 20, kDim, juce::Justification::centredRight);
+            Icons::thumbstick(g, { tipArea.getRight() - tw - 44.0f, tipArea.getCentreY() - 14.0f, 28.0f, 28.0f }, false, kDim, kLeaf);
+            text(g, tip, tipArea, 20, kDim, juce::Justification::centredRight);
         }
 
         // Subtle psychedelic stereo Lissajous & harmonic lotus behind the Jam centre rail
@@ -1828,7 +1977,10 @@ namespace Kush
                     if (couch.page() != Couch::Page::Sound || couch.isMenuOpen() || track != couch.track()) return;
                     const auto controls = session.getMacros(track, couch.drumRow, couch.isAdvanced());
                     if (i < (int) controls.size())
+                    {
                         controls[(size_t) i].set(juce::jlimit(0.f, 1.f, (pos.x - bar.getX()) / bar.getWidth()));
+                        couch.onSoundControlTweak();
+                    }
                 };
                 drag(point);
             } });
@@ -1874,10 +2026,20 @@ namespace Kush
             paintButton(g, Button::RB, top.getX() + 194.0f, top.getCentreY(), 28.0f);
 
             text(g, "Sends & Effects Rack", { top.getX() + 252.0f, top.getY() + 6.0f, 360.0f, 34.0f }, 28, kText, juce::Justification::centredLeft, true);
-            text(g, displayName(soundName) + "   /   Up & Down selects   /   Left & Right adjusts   /   A cycles FX",
-                 { top.getX() + 252.0f, top.getY() + 40.0f, 620.0f, 24.0f }, 16.5f, kDim);
+            text(g, displayName(soundName) + "   /   Up & Down selects   /   Left & Right picks preset   /   A cycles FX",
+                 { top.getX() + 252.0f, top.getY() + 40.0f, couch.isDrums() ? 576.0f : 620.0f, 24.0f }, 16.5f, kDim);
 
-            // Compact Back-to-Mixer button on right + mini mascot badge
+            // Compact Back-to-Mixer button (plus Drum Voices shortcut on drum tracks) + mini mascot badge
+            if (couch.isDrums())
+            {
+                const Area voicesBtn { top.getRight() - 322.0f, top.getCentreY() - 20.0f, 124.0f, 40.0f };
+                g.setColour(colour.withAlpha(0.24f));
+                g.fillRoundedRectangle(voicesBtn, 10.0f);
+                g.setColour(colour.withAlpha(0.65f));
+                g.drawRoundedRectangle(voicesBtn, 10.0f, 1.2f);
+                text(g, "Voices", voicesBtn, 18.5f, kText, juce::Justification::centred, true);
+                targets.push_back({ voicesBtn, [this](Point, bool) { couch.openDrumVoices(); } });
+            }
             const Area backBtn { top.getRight() - 188.0f, top.getCentreY() - 20.0f, 124.0f, 40.0f };
             g.setColour(kCell);
             g.fillRoundedRectangle(backBtn, 10.0f);
@@ -2011,8 +2173,8 @@ namespace Kush
                 {
                     const auto kind = info.name == "Drive" ? SynthVisuals::ControlKind::Overdrive
                                     : info.name == "Duck" ? SynthVisuals::ControlKind::RhythmPump
-                                    : info.name == "Chorus" ? SynthVisuals::ControlKind::WaveMulti
-                                    : info.name == "Filter" || info.name == "Wah" ? SynthVisuals::ControlKind::FilterCutoff
+                                    : info.name == "Chorus" || info.name == "Flanger" ? SynthVisuals::ControlKind::WaveMulti
+                                    : info.name == "Filter" || info.name == "Wah" || info.name == "Phaser" ? SynthVisuals::ControlKind::FilterCutoff
                                     : info.name == "Echo" ? SynthVisuals::ControlKind::EchoTrails
                                     : info.name == "Reverb" || info.name == "Spring" ? SynthVisuals::ControlKind::ReverbHalos
                                     : info.name == "AutoPan" ? SynthVisuals::ControlKind::PanArc
@@ -2028,27 +2190,31 @@ namespace Kush
                     Icons::plusIcon(g, vis.reduced(18.0f, 10.0f), here ? kLeaf : kDim.withAlpha(0.6f));
                 }
 
-                // Middle: Effect title, plain-English hint, and interactive Amount bar
-                const Area mid = card.withTrimmedLeft(102.0f).withTrimmedRight(164.0f).reduced(4.0f, 10.0f);
+                // Middle: Effect title, plain-English hint, and preset stepper (no fiddly knobs!)
+                const Area mid = card.withTrimmedLeft(102.0f).withTrimmedRight(164.0f).reduced(4.0f, 8.0f);
                 if (loaded)
                 {
                     text(g, info.name + (info.enabled ? juce::String() : juce::String("   (Bypassed)")),
-                         mid.withHeight(26.0f), 22.0f, info.enabled ? kText : kDim, juce::Justification::centredLeft, true);
-                    text(g, info.valueText, mid.withHeight(26.0f), 20.0f, info.enabled ? fxCol : kDim, juce::Justification::centredRight, true);
-                    text(g, info.hint, mid.withTrimmedTop(26.0f).withHeight(20.0f), 14.5f, kDim);
+                         mid.withHeight(25.0f), 22.0f, info.enabled ? kText : kDim, juce::Justification::centredLeft, true);
+                    const juce::String presetCounter = info.presetCount > 0
+                        ? juce::String(info.presetIndex + 1) + " / " + juce::String(info.presetCount)
+                        : info.valueText;
+                    text(g, info.enabled ? presetCounter : juce::String("Bypass"), mid.withHeight(25.0f), 17.5f,
+                         info.enabled ? fxCol : kDim, juce::Justification::centredRight, true);
+                    text(g, info.hint, mid.withTrimmedTop(24.0f).withHeight(18.0f), 14.0f, kDim);
 
-                    const Area bar { mid.getX(), mid.getBottom() - 20.0f, mid.getWidth(), 16.0f };
-                    g.setColour(kBack);
-                    g.fillRoundedRectangle(bar, 8.0f);
-                    const float fw = juce::jmax(info.amount > 0.005f ? 12.0f : 0.0f, bar.getWidth() * info.amount);
-                    if (fw > 0.5f)
-                    {
-                        g.setColour((info.enabled ? fxCol : kDim).withAlpha(info.enabled ? 0.9f : 0.35f));
-                        g.fillRoundedRectangle(bar.withWidth(fw), 8.0f);
-                    }
-                    const float tx = bar.getX() + bar.getWidth() * info.amount;
-                    g.setColour(info.enabled ? kText : kDim);
-                    g.fillEllipse(tx - 6.0f, bar.getCentreY() - 6.0f, 12.0f, 12.0f);
+                    // Big couch-readable Hachi Preset selector: <  Preset Name  >
+                    const Area presetBar { mid.getX(), mid.getBottom() - 28.0f, mid.getWidth(), 28.0f };
+                    g.setColour(kBack.withAlpha(0.92f));
+                    g.fillRoundedRectangle(presetBar, 8.5f);
+                    g.setColour((info.enabled ? fxCol : kDim).withAlpha(here ? 0.72f : 0.35f));
+                    g.drawRoundedRectangle(presetBar, 8.5f, 1.2f);
+                    const Area prevBtn = presetBar.withWidth(34.0f);
+                    const Area nextPresetBtn = presetBar.withLeft(presetBar.getRight() - 34.0f);
+                    Icons::chevron(g, prevBtn, false, info.enabled ? fxCol : kDim, 2.2f);
+                    Icons::chevron(g, nextPresetBtn, true, info.enabled ? fxCol : kDim, 2.2f);
+                    text(g, info.presetName.isNotEmpty() ? info.presetName : info.name,
+                         presetBar.reduced(34.0f, 0.0f), 16.5f, info.enabled ? kText : kDim, juce::Justification::centred, true);
 
                     // Action pills on right (Next FX, Bypass, Clear)
                     const Area actions = card.withLeft(card.getRight() - 154.0f).reduced(8.0f, 12.0f);
@@ -2067,18 +2233,11 @@ namespace Kush
                     g.fillRoundedRectangle(clrBtn, 8.0f);
                     text(g, "Clear", clrBtn, 14.5f, kRecord.brighter(0.15f), juce::Justification::centred, true);
 
-                    targets.push_back({ card, [this, t, s, bar](Point pt, bool right)
+                    targets.push_back({ card, [this, t, s, prevBtn](Point pt, bool right)
                     {
                         couch.mixRackRow = 2 + s;
-                        if (right) { session.toggleMixFxSlot(t, s); return; }
-                        if (pt.x >= bar.getX() - 8.0f && pt.x <= bar.getRight() + 8.0f)
-                        {
-                            drag = [this, t, s, bar](Point p)
-                            {
-                                session.setMixFxSlotAmount(t, s, juce::jlimit(0.0f, 1.0f, (p.x - bar.getX()) / bar.getWidth()));
-                            };
-                            drag(pt);
-                        }
+                        if (right) { session.stepMixFxSlotPreset(t, s, -1); return; }
+                        session.stepMixFxSlotPreset(t, s, pt.x < prevBtn.getRight() + 8.0f ? -1 : 1);
                     } });
                     targets.push_back({ nextBtn, [this, t, s](Point, bool right)
                     {
@@ -2285,10 +2444,10 @@ namespace Kush
                     }
                     g.setColour(fxInfo.enabled ? fxCol : kDim.withAlpha(0.45f));
                     g.fillEllipse(slotBox.getX() + 5.0f, slotBox.getCentreY() - 3.0f, 6.0f, 6.0f);
-                    text(g, fxInfo.name, slotBox.withTrimmedLeft(14.0f).withTrimmedRight(30.0f), 12.5f,
+                    text(g, fxInfo.name, slotBox.withTrimmedLeft(14.0f).withTrimmedRight(26.0f), 12.5f,
                          fxInfo.enabled ? kText : kDim, juce::Justification::centredLeft, true);
-                    text(g, fxInfo.enabled ? juce::String(juce::roundToInt(fxInfo.amount * 100.0f)) : juce::String("--"),
-                         slotBox.withTrimmedRight(4.0f), 11.5f, fxInfo.enabled ? fxCol.interpolatedWith(kText, 0.35f) : kDim, juce::Justification::centredRight, true);
+                    text(g, fxInfo.enabled ? juce::String(fxInfo.presetIndex + 1) : juce::String("--"),
+                         slotBox.withTrimmedRight(5.0f), 11.5f, fxInfo.enabled ? fxCol.interpolatedWith(kText, 0.35f) : kDim, juce::Justification::centredRight, true);
                 }
                 else
                 {
@@ -2352,8 +2511,10 @@ namespace Kush
             SynthVisuals::paintSendMiniDial(g, echBox, "ECH", session.getSend(t, Session::kEchoSend),
                                             juce::Colour(0xff4df0ff), kBack, kCell, kText, kDim, false);
 
-            // 6. Bottom Status: Mute / Solo pill OR sleek "[A] Sends & FX" pill on selected strip!
+            // 6. Bottom Status: Mute / Solo pill OR sleek FX / Voices pills on track strip!
+            const bool drumTrack = session.getGroove().tracks[(size_t) t].drums;
             const Area botArea { strip.getX() + 8.0f, strip.getBottom() - 36.0f, strip.getWidth() - 16.0f, 28.0f };
+            const Area voicesPill = botArea.withLeft(botArea.getCentreX() + 2.0f);
             if (muted || solo)
             {
                 g.setColour(muted ? kRecord : kLeaf);
@@ -2362,6 +2523,21 @@ namespace Kush
                 if (muted) Icons::muteSpeaker(g, iconBox, kBack);
                 else Icons::soloHeadphones(g, iconBox, kBack);
                 text(g, muted ? "Mute" : "Solo", botArea.withTrimmedLeft(20.0f), 16.0f, kBack, juce::Justification::centred, true);
+            }
+            else if (drumTrack)
+            {
+                const Area fxHalf = botArea.withRight(botArea.getCentreX() - 2.0f);
+                g.setColour(colour.withAlpha(selected ? 0.24f : 0.12f));
+                g.fillRoundedRectangle(fxHalf, 8.0f);
+                g.fillRoundedRectangle(voicesPill, 8.0f);
+                if (selected)
+                {
+                    g.setColour(colour.withAlpha(0.55f));
+                    g.drawRoundedRectangle(fxHalf, 8.0f, 1.0f);
+                    g.drawRoundedRectangle(voicesPill, 8.0f, 1.0f);
+                }
+                text(g, "FX", fxHalf, 13.5f, selected ? kText : kDim, juce::Justification::centred, true);
+                text(g, "Voices", voicesPill, 13.0f, selected ? kText : kDim, juce::Justification::centred, true);
             }
             else if (selected)
             {
@@ -2377,13 +2553,14 @@ namespace Kush
 
             // Strip hit targets (register base fader/pan/mute BEFORE specific FX slots & send dials so specific targets win!)
             // Since last-drawn wins in pointerDown, push strip base target first, then specific overrides on top:
-            targets.push_back({ strip, [this, t, lane, strip, panRow, botArea, muted, solo](Point point, bool right)
+            targets.push_back({ strip, [this, t, lane, strip, panRow, botArea, voicesPill, drumTrack, muted, solo](Point point, bool right)
             {
                 couch.changeTrack(t - couch.track());
                 if (right) return hold(Button::Y);
                 if (botArea.contains(point))
                 {
                     if (muted || solo) return hold(Button::X);
+                    if (drumTrack && voicesPill.contains(point)) { couch.openDrumVoices(); return; }
                     couch.openMixRack(0);
                     return;
                 }
@@ -2464,7 +2641,11 @@ namespace Kush
         {
             if (!box.contains(point)) hold(Button::B);
         } });
-        text(g, couch.menuTitle(), box.withHeight(56).reduced(30, 0), 27, kLeaf, juce::Justification::centredLeft, true);
+        const auto items = couch.menuItems();
+        constexpr int visible = 12;
+        const int last = juce::jmax(0, (int) items.size() - visible);
+        const float rowStep = couch.slicing && items.size() > 7 ? 32.f : 40.f;
+        text(g, couch.menuTitle(), box.withHeight(56).reduced(30, 0).withTrimmedRight(last > 0 ? 112.f : 0.f), 27, kLeaf, juce::Justification::centredLeft, true);
         if (tabs)
         {
             auto strip = box.reduced(16, 0).withTrimmedTop(56).withHeight(36);
@@ -2507,7 +2688,7 @@ namespace Kush
         }
         if (const auto* cuts = couch.slicer())
         {
-            const Area scope = box.reduced(26, 0).withTrimmedBottom(88).withTrimmedTop(64.f + 40.f * (float) couch.menuItems().size());
+            const Area scope = box.reduced(26, 0).withTrimmedBottom(88).withTrimmedTop(64.f + rowStep * (float) items.size());
             g.setColour(kBack);
             buttonTarget(scope, Button::X);
             g.fillRoundedRectangle(scope, 12);
@@ -2531,9 +2712,6 @@ namespace Kush
             text(g, couch.advanced ? "LB fine trim   /   RB coarse trim   /   L3 undo after cutting" : "X to listen   /   Cut to play   /   L3 to undo",
                  box.withTrimmedTop(498).withHeight(32), 18, kText, juce::Justification::centred);
         }
-        const auto items = couch.menuItems();
-        constexpr int visible = 12;
-        const int last = juce::jmax(0, (int) items.size() - visible);
         menuFirst = juce::jlimit(0, last, juce::jlimit(couch.menuRow() - visible + 1, couch.menuRow(), menuFirst));
         const int first = menuFirst;
         if (last > 0)
@@ -2544,21 +2722,28 @@ namespace Kush
                 g.setColour(kCell);
                 g.fillRoundedRectangle(arrow, 9);
                 text(g, juce::String::charToString(by < 0 ? 0x25b2 : 0x25bc), arrow, 18, kText, juce::Justification::centred);
-                targets.push_back({ arrow, [this, by, last](Point, bool)
+                targets.push_back({ arrow, [this, by, last](Point, bool right)
                 {
-                    menuFirst = juce::jlimit(0, last, menuFirst + by);
+                    menuFirst = juce::jlimit(0, last, menuFirst + by * (right ? 1 : 6));
                     couch.menuCursor = juce::jlimit(menuFirst, menuFirst + 11, couch.menuCursor);
                 } });
             }
         }
         for (int i = first; i < juce::jmin(first + visible, (int) items.size()); ++i)
         {
-            const Area row = Area(box.getX() + 16, box.getY() + (tabs ? 100.f : 56.f) + (float) (i - first) * 40, box.getWidth() - 32, 40).reduced(2);
+            const Area row = Area(box.getX() + 16, box.getY() + (tabs ? 100.f : 56.f) + (float) (i - first) * rowStep, box.getWidth() - 32, rowStep).reduced(2);
             const bool adjustable = (bool) items[(size_t) i].change;
-            targets.push_back({ row, [this, i, adjustable, row](Point point, bool right)
+            const bool choosable = (bool) items[(size_t) i].choose;
+            targets.push_back({ row, [this, i, adjustable, choosable, row](Point point, bool right)
             {
                 couch.menuCursor = i;
                 if (!adjustable) return hold(Button::A);
+                if (choosable)
+                {
+                    if (right || point.x < row.getX() + 44) return hold(Button::Left);
+                    if (point.x >= row.getRight() - 44) return hold(Button::Right);
+                    return hold(Button::A);
+                }
                 hold(right || point.x < row.getX() + 44 ? Button::Left : Button::Right);
             } });
             const bool here = i == couch.menuRow();
@@ -2568,20 +2753,20 @@ namespace Kush
                 g.fillRoundedRectangle(row, 10);
             }
             const auto ink = here ? kBack : kText;
-            // The track menu and its lists are plain: no glyphs, no arrows.
             const bool plain = couch.trackMenu;
-            if (adjustable && !plain)
+            if (adjustable)
             {
                 Icons::chevron(g, row.withWidth(44), false, ink, 2.5f);
                 Icons::chevron(g, row.withLeft(row.getRight() - 44), true, ink, 2.5f);
             }
-            const auto content = row.reduced(plain ? 22.f : 44.f, 0);
+            const auto content = row.reduced(plain && !adjustable ? 22.f : 44.f, 0);
             if (!plain && items[(size_t) i].name == "Mode")
                 ModeGraphics::paintMascotMini(g, { content.getX() - 2.0f, content.getCentreY() - 10.0f, 20.0f, 20.0f },
                                               couch.isWizard(), reactor, session.isPlaying());
             else if (!plain)
                 Icons::menuGlyph(g, { content.getX(), content.getCentreY() - 9.0f, 18.0f, 18.0f }, items[(size_t) i].name, here ? kBack : kLeaf);
-            text(g, items[(size_t) i].name, content.withTrimmedLeft(plain ? 0.f : 26.f).withWidth(plain ? 360.f : 220.f), 22, ink, juce::Justification::centredLeft, here);
+            const float nameW = plain && !adjustable ? 360.f : 220.f;
+            text(g, items[(size_t) i].name, content.withTrimmedLeft(plain ? 0.f : 26.f).withWidth(nameW), 22, ink, juce::Justification::centredLeft, here);
             if (items[(size_t) i].name == "Theme")
             {
                 const float valW = juce::GlyphArrangement::getStringWidth(font(22, here), items[(size_t) i].value);
