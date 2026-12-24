@@ -7,6 +7,13 @@
 
 namespace Kush
 {
+    struct TapTempo
+    {
+        // Keep the latest four beat intervals. Zero means we need another tap.
+        int tap(double milliseconds);
+        std::vector<double> times;
+    };
+
     /**
         What the controller does: the pages, their cursors, and what each button means on them.
         Nothing here draws (that's CouchView), so all of it can be tested by pressing buttons.
@@ -296,6 +303,8 @@ namespace Kush
         void previewBreak(bool);
         bool noteMenu = false, sceneMenu = false, trackMenu = false, trackHeader = false;
         int tappedHeader = -1;
+        TapTempo tempoTaps;
+        bool tempoSelected() const { return showingTabs() && menuTab == MenuTab::Song && menuCursor == 0; }
         double tapTime = 0;
         bool menuOpen = false, choosingSong = false;
         int themeIndex = 0;
@@ -306,6 +315,16 @@ namespace Kush
         bool showingTabs() const { return menuOpen && !noteMenu && !trackMenu && !sceneMenu && !typing && !slicing && !choosingSong && !browsing; }
         int menuCursor = 0;
         bool library = false, profiles = false, archived = false;
+        enum class Rename { None, Profile, Song };
+        Rename renaming = Rename::None;
+        juce::String draftName;
+        int nameKey = 0, joinCount = 2;
+        bool lowerCase = false;
+        juce::String profileName(int) const;
+        juce::String nameKeyLabel(int) const;
+        void beginRename(Rename);
+        void pressNameKey(Button);
+        void saveName();
         int profileCount = 0, libraryRow = 0;
         juce::File selectedSong;
         juce::String libraryTitle() const;

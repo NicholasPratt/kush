@@ -147,6 +147,7 @@ namespace Kush
 
         /** The scenes the song plays, in order: those with something in them. */
         std::vector<int> songOrder() const;
+        juce::Result joinScenes(int first, int count);
         void switchModule(int track, Module);
         /** Moves the old Audio row's scene audio into a Looper track (an existing Looper, or the last track),
             so every loop lives in a slot like any other. Returns the track, or -1 if there was nothing to move. */

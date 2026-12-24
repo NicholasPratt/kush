@@ -78,7 +78,7 @@ The bottom of the screen always shows what the other buttons do.
 
 In Song mode the header shows the playing scene and how many passes remain, including the current pass.
 Each clip has its own playhead. You can move the selection without moving playback.
-**Back** opens Music. Press **LT** once to reach Song and adjust **Tempo**.
+**Back** opens Music. Press **LT** once to reach Song and adjust **Tempo**. With Tempo highlighted, tap **Y** on each beat. The second tap sets the BPM and further taps average the last four intervals.
 In Jam, use **- bar** and **+ bar** or flick the left stick vertically. The bar counter and strip follow
 the selected pattern. Shortening a pattern trims notes, and **L3** undoes it.
 
@@ -144,6 +144,14 @@ Open the lead's track header in **Scenes** and set **Pattern length** to eight b
 In **Goblin Mode**, press **X** over a note or right-click it to edit pitch or pad, velocity, length and position, or duplicate the note. **Set as beat one** rotates the current pattern so the selected note starts on step one. Earlier notes wrap to the end. A sustained note crossing the new boundary is split into two notes. **L3** undoes the rotation.
 
 Each track in each scene can run from 1 to 64 bars. Extending a hand-written part repeats its notes. Shortening it trims the end. The longest part sets the scene length, including empty bars you leave for recording. Shorter parts loop independently and restart together at the scene boundary. For example, a three-bar phrase over an eight-bar lead plays twice and then plays its first two bars.
+
+## Rename a profile or song
+
+In the library choose **Rename profile** for the active player, or select a composition and choose **Rename song**. Click the on-screen keys or move with the D-pad and press **A** to type. **X** erases, **Y** changes case, **Start** saves and **B** cancels. Names can have up to 32 characters. Profile names are display names, so changing one keeps the same folder.
+
+## Join consecutive slots
+
+On Scenes, double-tap **A** on the first scene header. Choose **Join slots**, adjust the range with Left and Right, then press **A**. Kush puts the sequence in the first slot, including repeats, and clears the other selected slots. **L3** undoes the join. The result uses the first scene?s key and section and each track?s first populated pattern?s shuffle. The maximum is 64 bars. Empty slots and slots with recorded audio cannot be joined.
 
 ## Find a groove and build a song
 

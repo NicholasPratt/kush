@@ -163,6 +163,73 @@ namespace Kush
         return audioFile.isEmpty() && std::all_of(patterns.begin(), patterns.end(), [](const Pattern& p) { return p.notes.empty(); });
     }
 
+    juce::Result Groove::joinScenes(int first, int count)
+    {
+        if (first < 0 || first >= kScenes || count < 2 || count > kScenes - first)
+            return juce::Result::fail("Choose at least two consecutive slots");
+
+        int total = 0;
+        for (int i = first; i < first + count; ++i)
+        {
+            const auto& source = scenes[(size_t) i];
+            if (source.layers() || std::any_of(source.loops.begin(), source.loops.end(),
+                [](const auto& entry) { return entry.second.layers() > 0; }))
+                return juce::Result::fail("Cannot join slots containing audio loops");
+            if (source.isEmpty()) return juce::Result::fail("Slot " + juce::String(i + 1) + " is empty");
+            total += source.steps() * source.repeats;
+            if (total > kMaxSteps) return juce::Result::fail("Joined slot would exceed 64 bars");
+        }
+
+        Scene joined;
+        joined.section = scenes[(size_t) first].section;
+        joined.key = scenes[(size_t) first].key;
+        int start = 0;
+        for (int i = first; i < first + count; ++i)
+        {
+            const auto& source = scenes[(size_t) i];
+            const int length = source.steps(), duration = length * source.repeats;
+            const auto append = [&](Pattern& out, const Pattern& part, int octave)
+            {
+                out.steps = total;
+                out.fixedLength = true;
+                if (out.notes.empty()) out.feel = part.feel;
+                // Match the renderer: short patterns cycle through repeats, notes stop at scene boundaries.
+                for (int base = 0; base < duration; base += part.steps)
+                    for (auto note : part.notes)
+                    {
+                        const int local = base + note.step;
+                        if (local >= duration) break;
+                        note.step = start + local;
+                        note.length = std::min(note.length, length - local % length);
+                        const int shifted = note.pitch + 12 * octave;
+                        note.pitch = shifted < 0 ? note.pitch % 12 : shifted > 127 ? 127 - (127 - note.pitch) % 12 : shifted;
+                        out.notes.push_back(note);
+                    }
+                for (const auto& [control, values] : part.automation)
+                {
+                    if (values.empty()) continue;
+                    auto& lane = out.automation[control];
+                    lane.resize((size_t) total, -1.f);
+                    for (int n = 0; n < duration; ++n)
+                        lane[(size_t) (start + n)] = values[(size_t) (n % length) % values.size()];
+                    lane[(size_t) start] = part.automated(control, 0);
+                }
+            };
+            for (size_t t = 0; t < joined.patterns.size(); ++t)
+                append(joined.patterns[t], source.patterns[t], source.octaves[t]);
+            for (const auto& [bank, value] : source.parked)
+            {
+                if (value.first.steps > length)
+                    return juce::Result::fail("A hidden module pattern is longer than its scene");
+                append(joined.parked[bank].first, value.first, value.second);
+            }
+            start += duration;
+        }
+        scenes[(size_t) first] = std::move(joined);
+        for (int i = first + 1; i < first + count; ++i) scenes[(size_t) i] = Scene{};
+        return juce::Result::ok();
+    }
+
     std::vector<int> Groove::songOrder() const
     {
         std::vector<int> order;

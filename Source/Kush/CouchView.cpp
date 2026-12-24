@@ -529,7 +529,7 @@ namespace Kush
 
     void CouchView::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
     {
-        if (title || mouseButton || drag || std::abs(wheel.deltaY) < .001f) return;
+        if (couch.renaming != Couch::Rename::None || title || mouseButton || drag || std::abs(wheel.deltaY) < .001f) return;
         const int by = wheel.deltaY > 0 ? 1 : -1;
         if (couch.browsing) return couch.move(0, by);
         if (couch.menuOpen)
@@ -589,9 +589,32 @@ namespace Kush
         if (couch.library)
         {
             text(g, "KUSH    /    LIBRARY", { 0, 16, kWidth, 66 }, 34, kText, juce::Justification::centred, true);
-            paintMenu(g);
+            const bool naming = couch.renaming != Couch::Rename::None;
+            if (naming)
+            {
+                const Area panel { 132, 98, 1016, 528 };
+                g.setColour(kPanel);
+                g.fillRoundedRectangle(panel, 22);
+                text(g, couch.renaming == Couch::Rename::Profile ? "Rename profile" : "Rename song",
+                     panel.withHeight(64), 26, kLeaf, juce::Justification::centred, true);
+                const auto field = panel.reduced(28, 0).withTrimmedTop(64).withHeight(66);
+                g.setColour(kBack);
+                g.fillRoundedRectangle(field, 12);
+                text(g, couch.draftName + "|", field.reduced(20, 0), 30, kText, juce::Justification::centredLeft, true);
+                for (int i = 0; i < 50; ++i)
+                {
+                    const Area key { field.getX() + 96 * (float) (i % 10) + 3, 248 + 72 * (float) (i / 10), 90, 64 };
+                    const bool active = i == couch.nameKey;
+                    g.setColour(active ? kLeaf : kCell);
+                    g.fillRoundedRectangle(key, 10);
+                    text(g, couch.nameKeyLabel(i), key, i >= 44 ? 19 : 26, active ? kBack : i == 49 ? kLeaf : kText,
+                         juce::Justification::centred, true);
+                    targets.push_back({ key, [this, i](Point, bool) { couch.nameKey = i; hold(Button::A); } });
+                }
+            }
+            else paintMenu(g);
             const auto status = couch.message();
-            text(g, status.isEmpty() ? "Up / Down   Scroll       A   Select       B   Back       LT / RT   Jump" : status,
+            text(g, status.isEmpty() ? naming ? "A   Type       X   Erase       Y   Case       Start   Save       B   Cancel" : "Up / Down   Scroll       A   Select       B   Back       LT / RT   Jump" : status,
                  { 0, 650, kWidth, 56 }, 22, kLeaf, juce::Justification::centred, true);
             paintStickPointer(g);
             return;

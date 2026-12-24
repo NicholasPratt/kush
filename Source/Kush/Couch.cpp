@@ -132,14 +132,26 @@ namespace Kush
             release(b);
     }
 
+    int TapTempo::tap(double milliseconds)
+    {
+        if (!times.empty() && milliseconds - times.back() > 1200.0) times.clear();
+        if (!times.empty() && milliseconds - times.back() < 150.0) return 0;
+        times.push_back(milliseconds);
+        if (times.size() < 2) return 0;
+        if (times.size() > 5) times.erase(times.begin());
+        return juce::roundToInt(60000.0 * (double) (times.size() - 1) / (times.back() - times.front()));
+    }
+
     void Couch::press(Button b)
     {
+        if (b != Button::Y) tempoTaps.times.clear();
         if (session.capturing())
         {
             if (b == Button::Start || b == Button::B)
                 say(session.finishLoopRecording(b == Button::B));
             return;
         }
+        if (renaming != Rename::None && !isDirection(b)) return pressNameKey(b);
         if (library && (b == Button::Back || b == Button::B)) return libraryBack();
         if (library && b == Button::Start) return;
         if (b != Button::A) tappedHeader = -1;
@@ -197,6 +209,17 @@ namespace Kush
         }
         if (menuOpen)
         {
+            if (b == Button::Y && tempoSelected())
+            {
+                const int bpm = tempoTaps.tap(juce::Time::getMillisecondCounterHiRes());
+                if (bpm > 0)
+                {
+                    session.setBpm(bpm);
+                    say(juce::String(juce::roundToInt(session.getBpm())) + " BPM");
+                }
+                else if (tempoTaps.times.size() == 1) say("Tap Y again on the next beat");
+                return;
+            }
             if (showingTabs() && (b == Button::LT || b == Button::RT))
             {
                 menuTab = static_cast<MenuTab>(wrap((int) menuTab + (b == Button::LT ? -1 : 1), (int) std::size(tabNames)));
@@ -384,6 +407,11 @@ namespace Kush
 
     void Couch::move(int dx, int dy)
     {
+        if (renaming != Rename::None)
+        {
+            nameKey = wrap(nameKey / 10 - dy, 5) * 10 + wrap(nameKey % 10 + dx, 10);
+            return;
+        }
         if (browsing)
         {
             const int style = preset / Library::variations;
@@ -820,6 +848,7 @@ namespace Kush
                 letGo();
                 tappedHeader = -1;
                 menuCursor = 0;
+                joinCount = 2;
                 sceneMenu = menuOpen = true;
                 return;
             }
@@ -1725,9 +1754,75 @@ namespace Kush
         return items;
     }
 
-    static juce::String profileName(int id)
+    juce::String Couch::profileName(int id) const
     {
-        return id == 0 ? juce::String("Default") : "Player " + juce::String(id);
+        return session.getSetting("KushPlayerName" + juce::String(id),
+                                  id == 0 ? juce::String("Default") : "Player " + juce::String(id));
+    }
+
+    void Couch::beginRename(Rename target)
+    {
+        renaming = target;
+        draftName = target == Rename::Profile ? profileName(session.profileId()) : selectedSong.getFileName();
+        nameKey = 0;
+        lowerCase = false;
+        say({});
+    }
+
+    juce::String Couch::nameKeyLabel(int index) const
+    {
+        static const juce::String letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.!()&+";
+        static const char* actions[] = { "Case", "Space", "Erase", "Clear", "Cancel", "Save" };
+        if (index >= 44) return actions[index - 44];
+        auto key = letters.substring(index, index + 1);
+        return lowerCase ? key.toLowerCase() : key;
+    }
+
+    void Couch::pressNameKey(Button b)
+    {
+        if (b == Button::B || b == Button::Back) { renaming = Rename::None; return; }
+        if (b == Button::X) { draftName = draftName.dropLastCharacters(1); return; }
+        if (b == Button::Y) { lowerCase = !lowerCase; return; }
+        if (b == Button::Start) return saveName();
+        if (b != Button::A) return;
+        if (nameKey >= 44)
+        {
+            switch (nameKey)
+            {
+                case 44: return pressNameKey(Button::Y);
+                case 45: if (draftName.length() < 32) draftName += " "; return;
+                case 46: return pressNameKey(Button::X);
+                case 47: draftName.clear(); return;
+                case 48: return pressNameKey(Button::B);
+                default: return saveName();
+            }
+        }
+        if (draftName.length() < 32) draftName += nameKeyLabel(nameKey);
+    }
+
+    void Couch::saveName()
+    {
+        auto name = draftName.trim();
+        if (name.isEmpty() || name.startsWithChar('.') || name.endsWithChar('.') || name.length() > 32
+            || juce::File::createLegalFileName(name) != name)
+            return say("Use 1 to 32 characters, without a leading or trailing dot");
+        if (renaming == Rename::Profile)
+        {
+            for (int id = 0; id <= profileCount; ++id)
+                if (id != session.profileId() && profileName(id).equalsIgnoreCase(name))
+                    return say("That profile name is already taken");
+            session.setSetting("KushPlayerName" + juce::String(session.profileId()), name);
+        }
+        else if (name != selectedSong.getFileName())
+        {
+            auto dest = selectedSong.getSiblingFile(name);
+            if (dest.exists() && dest != selectedSong) return say("That song name is already taken");
+            if (!selectedSong.moveFileTo(dest)) return say("Could not rename song");
+            selectedSong = dest;
+            songs = Session::listSongs(dest.getParentDirectory());
+        }
+        renaming = Rename::None;
+        say("Renamed to " + name);
     }
 
     void Couch::showLibrary()
@@ -1820,6 +1915,7 @@ namespace Kush
                 refreshLibrary();
                 say(archived ? "Restored" : "Archived");
             } });
+            rows.push_back({ "Rename song", {}, {}, [this] { beginRename(Rename::Song); } });
             rows.push_back({ "Back", {}, {}, back });
             return rows;
         }
@@ -1838,6 +1934,8 @@ namespace Kush
             archived = !archived;
             refreshLibrary();
         } });
+        if (!archived)
+            rows.push_back({ "Rename profile", profileName(session.profileId()), {}, [this] { beginRename(Rename::Profile); } });
         for (const auto& song : songs)
             rows.push_back({ song.getFileName(), song.getChildFile(Project::kProjectFileName).getLastModificationTime().formatted("%d %b %Y"), {}, [this, song]
             {
@@ -1950,6 +2048,21 @@ namespace Kush
             {
                 adjustKey({ key.root, wrap(key.scale + by, (int) Scales::all.size()) });
             }, {} });
+            if (sceneColumn < kScenes - 1)
+            {
+                items.push_back({ "Join slots", juce::String(sceneColumn + 1) + " through " + juce::String(sceneColumn + joinCount),
+                    [this](int by) { joinCount = juce::jlimit(2, kScenes - sceneColumn, joinCount + by); },
+                    [this]
+                    {
+                        if (!takes.empty() || session.getQueuedScene() >= 0) return say("Finish recording or switching scenes first");
+                        auto result = juce::Result::ok();
+                        session.edit([&](Groove& g) { result = g.joinScenes(sceneColumn, joinCount); });
+                        if (result.failed()) return say(result.getErrorMessage());
+                        sceneMenu = menuOpen = false;
+                        step = 0;
+                        say("Joined " + juce::String(joinCount) + " slots   /   L3 to undo");
+                    } });
+            }
             return items;
         }
         if (slicing)
@@ -2286,6 +2399,7 @@ namespace Kush
             if (session.takeReady()) say(session.finishLoopRecording(false));
             return;
         }
+        if (!tempoSelected()) tempoTaps.times.clear();
         tapTime -= seconds;
         session.tick();
         if (voices && !isDrums()) voices = false;
@@ -2422,6 +2536,8 @@ namespace Kush
             return { { Button::A, "Choose" }, { Button::X, "Listen" }, { Button::Left, "Change" }, { Button::Right, "Change" }, { Button::LB, "Fine" }, { Button::RB, "Coarse" }, { Button::B, "Back" } };
         if (menuOpen)
         {
+            if (tempoSelected())
+                return { { Button::Y, "Tap tempo" }, { Button::Left, "Less" }, { Button::Right, "More" }, { Button::B, "Back" } };
             const auto entries = menuItems();
             if (juce::isPositiveAndBelow(menuCursor, (int) entries.size()) && entries[(size_t) menuCursor].choose)
             {

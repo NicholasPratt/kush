@@ -2408,6 +2408,42 @@ struct VisualsTests : juce::UnitTest
 };
 static VisualsTests visualsTests;
 
+struct TapTempoTests : juce::UnitTest
+{
+    TapTempoTests() : UnitTest("Tap tempo", "tempo") {}
+    void runTest() override
+    {
+        beginTest("Average four intervals and restart after a pause");
+        TapTempo taps;
+        expectEquals(taps.tap(0), 0);
+        expectEquals(taps.tap(500), 120);
+        expectEquals(taps.tap(550), 0);
+        expectEquals(taps.tap(1010), 119);
+        taps.tap(1500);
+        expectEquals(taps.tap(2000), 120);
+        expectEquals(taps.tap(2600), 114);
+        expectEquals(taps.tap(4000), 0);
+        expectEquals(taps.tap(4600), 100);
+
+        beginTest("Y is scoped to the Song tempo row");
+        Session s;
+        Couch c(s);
+        auto press = [&](Button b) { c.button(b, true); c.button(b, false); };
+        press(Button::Back);
+        press(Button::LT);
+        expect(c.hints().front().text == "Tap tempo");
+        const auto before = s.getBpm();
+        press(Button::Y);
+        expectEquals(s.getBpm(), before);
+        expect(c.message().contains("Tap Y"));
+        press(Button::Right);
+        expectEquals(s.getBpm(), before + 1.0);
+        press(Button::Down);
+        expect(c.hints().front().text != "Tap tempo");
+    }
+};
+static TapTempoTests tapTempoTests;
+
 struct LibraryTests : juce::UnitTest
 {
     LibraryTests() : UnitTest("Profile library", "library") {}
@@ -2431,6 +2467,39 @@ struct LibraryTests : juce::UnitTest
         c.showLibrary();
         expect(Session::listSongs() == original);
         expect(Session::listSongs(s.libraryRoot()).size() == 1);
+        beginTest("Rename profile and song with the controller keyboard");
+        auto rename = [&]
+        {
+            tap(Button::Up);
+            for (int i = 0; i < 3; ++i) tap(Button::Left);
+            tap(Button::A); // clear
+            tap(Button::Down);
+            for (int i = 0; i < 3; ++i) tap(Button::Right);
+            tap(Button::A);
+            tap(Button::Y);
+            tap(Button::Right);
+            tap(Button::A);
+            tap(Button::Start);
+        };
+        const auto folder = s.libraryRoot();
+        for (int i = 0; i < 3; ++i) tap(Button::Down);
+        tap(Button::A);
+        rename();
+        expect(c.menuTitle().startsWith("Ab  /"));
+        expect(s.libraryRoot() == folder);
+        tap(Button::Down);
+        tap(Button::A);
+        for (int i = 0; i < 3; ++i) tap(Button::Down);
+        tap(Button::A);
+        rename();
+        expectEquals(c.menuTitle(), juce::String("Ab"));
+        expect(folder.getChildFile("Ab").isDirectory());
+        tap(Button::Up);
+        tap(Button::Up);
+        tap(Button::Up);
+        tap(Button::A);
+        expectEquals(s.getName(), juce::String("Ab"));
+        c.showLibrary();
         tap(Button::Up);
         tap(Button::A);
         tap(Button::Down);
@@ -2457,6 +2526,53 @@ struct LibraryTests : juce::UnitTest
     }
 };
 static LibraryTests libraryTests;
+
+struct JoinTests : juce::UnitTest
+{
+    JoinTests() : UnitTest("Join consecutive scenes", "join") {}
+    void runTest() override
+    {
+        beginTest("Flatten repeats and short parts, preserve pitches and automation, then undo");
+        Session s;
+        s.edit([](Groove& g)
+        {
+            g.scenes = {};
+            for (int i = 0; i < 4; ++i)
+                g.scenes[(size_t) i].patterns[2].add({ 2, 3, 60 + i, 100 });
+            g.scenes[0].repeats = 2;
+            g.scenes[1].patterns[0].steps = 32;
+            g.scenes[1].octaves[2] = 1;
+            g.scenes[1].patterns[2].automation["Cutoff"] = std::vector<float>(16, .5f);
+        });
+        auto before = s.getGroove();
+        Couch c(s);
+        auto tap = [&](Button b) { c.button(b, true); c.button(b, false); };
+        tap(Button::Up);
+        tap(Button::A);
+        tap(Button::A);
+        tap(Button::Up);
+        tap(Button::Right);
+        tap(Button::A);
+        const auto& result = s.getGroove();
+        const auto& p = result.scenes[0].patterns[2];
+        expectEquals(p.steps, 80);
+        expect(p.at(2, 60) && p.at(18, 60) && p.at(34, 73) && p.at(50, 73) && p.at(66, 62));
+        expectEquals(p.automated("Cutoff", 50), .5f);
+        expect(result.scenes[0].repeats == 1 && result.scenes[1].isEmpty() && result.scenes[2].isEmpty());
+        expect(result.scenes[3] == before.scenes[3]);
+        expect(s.undo() && s.getGroove() == before);
+        beginTest("Reject unsupported joins without partial edits");
+        auto g = before;
+        g.scenes[1].audioFile = "loop.wav";
+        auto unchanged = g;
+        expect(g.joinScenes(0, 2).failed() && g == unchanged);
+        g = before;
+        g.scenes[0].patterns[2].steps = kMaxSteps;
+        unchanged = g;
+        expect(g.joinScenes(0, 2).failed() && g == unchanged);
+    }
+};
+static JoinTests joinTests;
 
 /** KushTests [category]: all the tests, or one part of them, so parts can run side by side. */
 int main(int argc, char** argv)
