@@ -60,6 +60,9 @@ namespace Kush
 
         double getBpm() const { return engine.bpm.load(); }
         void setBpm(double);
+        /** Temporary tempo change for live Groove Library auditioning (never marks the song changed). */
+        void previewBpm(double);
+        void applySends(const std::array<float, kTracks>& reverb, const std::array<float, kTracks>& echo);
 
         // Playing live
         void noteOn(int track, int pitch, int velocity);
@@ -141,8 +144,11 @@ namespace Kush
         bool checkpoint(juce::String& error);
         juce::String reopenLastSong();
         bool needsSaving() const { return touched; }
+        juce::File libraryRoot() const;
+        void selectProfile(int id);
+        int profileId() const { return profile; }
         juce::String getName() const { return songName; }
-        static std::vector<juce::File> listSongs();   // most recent first
+        static std::vector<juce::File> listSongs(juce::File root = {});   // most recent first
         /** Renders the song (the scenes in order, with repeats) to a WAV. */
         bool exportSong(const juce::File&, juce::String& error);
         static juce::File exportsFolder();
@@ -169,6 +175,7 @@ namespace Kush
         void storeGroove();
         void rememberSong();
         bool loadSong(const juce::File& file, bool recovery, juce::String& error);
+        void softenOldDucks();
         te::TimePosition timeAt(double beat);
         double beatNow() const;
         std::optional<Scene> audition;
@@ -200,6 +207,7 @@ namespace Kush
         bool wantsToPlay = false;       // until stop(): playback resumes if something else stops it
         juce::uint32 resumeAt = 0;
         bool songMode = false, touched = false;
+        int profile = 0;
         juce::String songName;
         juce::Random random;
         std::array<juce::String, kTracks> appliedSounds;

@@ -10,11 +10,13 @@
 #include "../Source/Audio/AnalogSynth.h"
 #include "../Source/Audio/Pedalboard.h"
 #include "../Source/Audio/VocoderEffect.h"
+#include "../Source/Audio/Dynamics.h"
 #include "../Source/Audio/HugeMaster.h"
 #include "../Source/Model/AppIdentity.h"
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 #include <iostream>
+#include <complex>
 
 using namespace Kush;
 
@@ -132,9 +134,11 @@ struct GrooveTests : juce::UnitTest
         expectEquals((int) fingerprints.size(), Library::size);
         beginTest("Sections revoice linked parts and leave hand edits alone");
         auto tune = base;
-        tune.scenes[0] = Library::arrange(base, 0, 60 * Library::variations, -1);
+        const int dubstepId = Library::findStyle("Deep Medi Dubstep") * Library::variations;
+        expect(dubstepId >= 0, "Deep Medi Dubstep exists in lineage library");
+        tune.scenes[0] = Library::arrange(base, 0, dubstepId, -1);
         auto& parts = tune.scenes[0].patterns;
-        expect(parts[0].at(4, kFirstDrumNote) == nullptr, "2-step skips the second kick");
+        expect(parts[0].at(4, kFirstDrumNote) == nullptr, "half-time dubstep skips beat 2 kick");
         expect(parts[0].feel > 0);
         parts[5].add({ 2, 3, 69, 115 });
         const auto manual = parts[5];
@@ -153,6 +157,59 @@ struct GrooveTests : juce::UnitTest
         expect(parts[0].steps == 16 && parts[5].steps == 19 * 16);
         expect(parts[5] == Library::pattern(24, 5, tune.key, Section::Build, 19, true));
         expect(Groove::fromTree(tune.toTree()) == tune);
+
+        beginTest("All 112 genres resolve valid 8-track sound palettes, sliced breaks and full 8-scene songs");
+        for (int sIdx = 0; sIdx < Library::styleCount; ++sIdx)
+        {
+            const auto& k = Library::kit(sIdx * Library::variations);
+            for (int t = 0; t < kTracks; ++t)
+                expect(findSound(k.sounds[(size_t) t]) != nullptr,
+                       juce::String(Library::style(sIdx * Library::variations).name) + " track " + juce::String(t) + ": " + k.sounds[(size_t) t]);
+        }
+        const int jungleIdx = Library::findStyle("Jungle");
+        expect(jungleIdx >= 0 && Library::kit(jungleIdx * Library::variations).usesBreak, "Jungle loads a real sliced Amen break");
+        expectEquals(juce::String(Library::kit(jungleIdx * Library::variations).sounds[0]), juce::String("Amen Break"));
+        const int dubIdx = Library::findStyle("Roots Dub");
+        expect(dubIdx >= 0 && juce::String(Library::kit(dubIdx * Library::variations).sounds[5]).contains("Siren"), "Roots Dub loads a Dub Siren");
+
+        Groove fullSong = starterGroove();
+        Library::arrangeFullSong(fullSong, jungleIdx * Library::variations + 3);
+        expectEquals(fullSong.tracks[0].sound, juce::String("Amen Break"));
+        expect(fullSong.scenes[0].section == Section::Intro && fullSong.scenes[2].section == Section::Build
+               && fullSong.scenes[3].section == Section::Drop && fullSong.scenes[4].section == Section::Breakdown
+               && fullSong.scenes[6].section == Section::Drop && fullSong.scenes[7].section == Section::Outro);
+        expect(!fullSong.scenes[2].patterns[4].automation.empty(), "Build scene includes automated filter sweep");
+        for (int sc = 0; sc < kScenes; ++sc)
+            expect(!fullSong.scenes[(size_t) sc].isEmpty(), "Full song fills all 8 scenes");
+
+        beginTest("All 5 new genre synth engines render finite stereo audio (including Dub Siren echo tail & Vocal formants)");
+        for (int m : { (int) PocketFM::DubSiren, (int) PocketFM::Acid303, (int) PocketFM::ReeseHoover,
+                       (int) PocketFM::ChipLofi, (int) PocketFM::Vocal })
+        {
+            auto synth = std::make_unique<PocketFM::Synth>();
+            synth->clear();
+            synth->note(m == PocketFM::Acid303 || m == PocketFM::ReeseHoover ? 40 : 60, 0.95f, 48000.f);
+            std::vector<float> L(4096), R(4096);
+            synth->render(L.data(), R.data(), 4096, 48000.f, 440.f, 0.55f, 0.65f, m, 0.78f, 2.2f, 0.14f, 130.f, 0.01f, 0.35f, 0.65f, 0.25f);
+            float peak = 0;
+            bool ok = true;
+            for (int i = 0; i < 4096; ++i)
+            {
+                ok &= std::isfinite(L[(size_t) i]) && std::isfinite(R[(size_t) i]);
+                peak = std::max(peak, std::max(std::abs(L[(size_t) i]), std::abs(R[(size_t) i])));
+            }
+            expect(ok && peak > 0.02f, "Engine mode " + juce::String(m) + " renders audible finite output");
+            if (m == PocketFM::DubSiren)
+            {
+                for (auto& v : synth->voices) v.released = true;
+                std::vector<float> tailL(24000), tailR(24000);
+                synth->render(tailL.data(), tailR.data(), 24000, 48000.f, 440.f, 0.55f, 0.45f, m, 0.80f, 2.2f, 0.12f, 130.f, 0.01f, 0.25f, 0.5f, 0.05f);
+                float echoTail = 0;
+                for (int i = 16000; i < 24000; ++i)
+                    echoTail = std::max(echoTail, std::max(std::abs(tailL[(size_t) i]), std::abs(tailR[(size_t) i])));
+                expect(echoTail > 0.005f, "Dub Siren produces tape echo repeats after note release");
+            }
+        }
 
         beginTest("Roll one is always in key, in range and never empty");
         juce::Random random(4);
@@ -603,6 +660,166 @@ struct LoudnessTests : juce::UnitTest
             expect(level == 0.f ? peak < .00001f : level < .1f ? peak > .1f : peak < .6f);
         }
 
+        beginTest("Huge adds substantial loudness, mono sub tightness and stereo high width");
+        {
+            HugeMaster shape;
+            shape.prepare(48000);
+            double drySumSq = 0, wetSumSq = 0;
+            double dryHighSide = 0, wetHighSide = 0;
+            double drySubSide = 0, wetSubSide = 0;
+            float wetPeak = 0;
+            constexpr float sr = 48000.f;
+            for (int i = 0; i < 96000; ++i)
+            {
+                const float t = (float) i / sr;
+                const float beatPhase = std::fmod(t * 2.f, 1.f);
+                const float kickEnv = std::exp(-beatPhase * 14.f);
+                const float sub = 0.14f * std::sin(2.f * juce::MathConstants<float>::pi * 55.f * t) * (0.4f + 0.6f * kickEnv);
+                const float padL = 0.08f * std::sin(2.f * juce::MathConstants<float>::pi * 440.f * t)
+                                 + 0.05f * std::sin(2.f * juce::MathConstants<float>::pi * 3200.f * t);
+                const float padR = 0.08f * std::sin(2.f * juce::MathConstants<float>::pi * 443.f * t + 1.1f)
+                                 + 0.05f * std::sin(2.f * juce::MathConstants<float>::pi * 3212.f * t + 1.4f);
+                float pair[] { sub + padL, sub + padR };
+                const float dL = pair[0], dR = pair[1];
+                shape.process(pair, 2, true);
+                if (i >= 48000)
+                {
+                    drySumSq += 0.5 * (dL * dL + dR * dR);
+                    wetSumSq += 0.5 * (pair[0] * pair[0] + pair[1] * pair[1]);
+                    const float dSide = 0.5f * (dL - dR);
+                    const float wSide = 0.5f * (pair[0] - pair[1]);
+                    dryHighSide += dSide * dSide;
+                    wetHighSide += wSide * wSide;
+                    wetPeak = std::max(wetPeak, std::max(std::abs(pair[0]), std::abs(pair[1])));
+                }
+            }
+            const float dryRms = (float) std::sqrt(drySumSq / 48000.0);
+            const float wetRms = (float) std::sqrt(wetSumSq / 48000.0);
+            const float liftDb = juce::Decibels::gainToDecibels(wetRms / dryRms);
+
+            // Measure mid/high stereo widening on a stereo chord (> 400 Hz)
+            HugeMaster wideShape;
+            wideShape.prepare(48000);
+            double dryHighMid = 0, wetHighMid = 0;
+            dryHighSide = 0; wetHighSide = 0;
+            for (int i = 0; i < 48000; ++i)
+            {
+                const float t = (float) i / sr;
+                const float pL = 0.14f * std::sin(2.f * juce::MathConstants<float>::pi * 440.f * t)
+                               + 0.08f * std::sin(2.f * juce::MathConstants<float>::pi * 3200.f * t);
+                const float pR = 0.14f * std::sin(2.f * juce::MathConstants<float>::pi * 440.f * t + 0.9f)
+                               + 0.08f * std::sin(2.f * juce::MathConstants<float>::pi * 3200.f * t + 1.1f);
+                float pair[] { pL, pR };
+                wideShape.process(pair, 2, true);
+                if (i >= 24000)
+                {
+                    const float dM = 0.5f * (pL + pR), dS = 0.5f * (pL - pR);
+                    const float wM = 0.5f * (pair[0] + pair[1]), wS = 0.5f * (pair[0] - pair[1]);
+                    dryHighMid += dM * dM; dryHighSide += dS * dS;
+                    wetHighMid += wM * wM; wetHighSide += wS * wS;
+                }
+            }
+            const float dryHighRatio = (float) std::sqrt(dryHighSide / std::max(dryHighMid, 1e-12));
+            const float wetHighRatio = (float) std::sqrt(wetHighSide / std::max(wetHighMid, 1e-12));
+            const float widthRatio = wetHighRatio / std::max(dryHighRatio, 1e-6f);
+
+            // Also verify stereo sub (< 130 Hz) gets tightened toward mono
+            HugeMaster subShape;
+            subShape.prepare(48000);
+            double drySubMid = 0, wetSubMid = 0;
+            for (int i = 0; i < 48000; ++i)
+            {
+                const float t = (float) i / sr;
+                const float sL = 0.18f * std::sin(2.f * juce::MathConstants<float>::pi * 55.f * t);
+                const float sR = 0.18f * std::sin(2.f * juce::MathConstants<float>::pi * 55.f * t + 0.8f);
+                float pair[] { sL, sR };
+                subShape.process(pair, 2, true);
+                if (i >= 24000)
+                {
+                    const float dM = 0.5f * (sL + sR), dS = 0.5f * (sL - sR);
+                    const float wM = 0.5f * (pair[0] + pair[1]), wS = 0.5f * (pair[0] - pair[1]);
+                    drySubMid += dM * dM; drySubSide += dS * dS;
+                    wetSubMid += wM * wM; wetSubSide += wS * wS;
+                }
+            }
+            const float drySubRatio = (float) std::sqrt(drySubSide / std::max(drySubMid, 1e-12));
+            const float wetSubRatio = (float) std::sqrt(wetSubSide / std::max(wetSubMid, 1e-12));
+            logMessage("Groove RMS lift: +" + juce::String(liftDb, 1) + " dB, wet peak: " + juce::String(wetPeak, 3)
+                     + ", high width x" + juce::String(widthRatio, 2)
+                     + ", sub side/mid: " + juce::String(drySubRatio, 2) + " -> " + juce::String(wetSubRatio, 2));
+            expect(liftDb > 4.5f, "Huge should deliver a clear >4.5 dB RMS loudness lift on grooves");
+            expect(wetPeak < 0.99f && std::isfinite(wetPeak), "Huge peaks stay clean and finite");
+            expect(widthRatio > 1.25f, "Huge should noticeably widen stereo mids/highs");
+            expect(wetSubRatio < drySubRatio * 0.65f, "Huge should tighten sub-bass toward mono");
+        }
+
+        beginTest("Huge doesn't turn up the other instruments when the drums stop");
+        {
+            HugeMaster shape;
+            shape.prepare(48000);
+            constexpr double tau = juce::MathConstants<double>::twoPi;
+            juce::Random random(1);
+            // How loud a steady pad comes out: its 440 Hz bin over the last 3 s of each part.
+            const auto padLevel = [&](bool drums)
+            {
+                std::complex<double> bin;
+                for (int i = 0; i < 8 * 48000; ++i)
+                {
+                    const double t = i / 48000.0, beat = std::fmod(t * 2, 1.0) / 2;
+                    double x = 0.1 * std::sin(tau * 440 * t);
+                    if (drums)
+                        x += 0.6 * std::exp(-9 * beat) * std::sin(tau * 55 * beat) + 0.15 * std::exp(-40 * beat) * (random.nextFloat() * 2 - 1);
+                    float pair[] { (float) x, (float) x };
+                    shape.process(pair, 2, true);
+                    if (i >= 5 * 48000) bin += std::polar((double) pair[0], -tau * 440 * t);
+                }
+                return juce::Decibels::gainToDecibels(std::abs(bin));
+            };
+            const double with = padLevel(true), without = padLevel(false);
+            logMessage("Pad when the drums stop: " + juce::String(without - with, 1) + " dB");
+            expect(std::abs(without - with) < 1.5);
+        }
+
+        beginTest("Ducking is gentle in new songs, and softened in old ones");
+        {
+            Session song;
+            const auto duckOf = [](Session& from, int track) -> CompressorEffect*
+            {
+                for (auto* p : from.getEngine().getAudioTrack(track)->pluginList)
+                    if (auto* c = dynamic_cast<CompressorEffect*>(p)) return c;
+                return nullptr;
+            };
+            for (int t = 2; t < kTracks; ++t)
+            {
+                auto* duck = duckOf(song, t);
+                expect(duck != nullptr && duck->mix->getCurrentValue() < .5f && duck->threshold->getCurrentValue() > -20.f);
+            }
+            const auto makeOld = [](CompressorEffect& c, float amount)
+            {
+                c.state.setProperty("kushAmount", amount, nullptr);
+                c.threshold->setParameter(-34.f, juce::sendNotification);
+                c.ratio->setParameter(8.f, juce::sendNotification);
+                c.mix->setParameter(amount, juce::sendNotification);
+            };
+            makeOld(*duckOf(song, 6), .9f);
+            makeOld(*duckOf(song, 7), .75f);   // someone's own amount
+            // A general preset evens out its own track; keyed from the drums its makeup would leap out.
+            song.setMixFxSlotPreset(5, 0, 1);
+            expect(duckOf(song, 5)->getKeySource() == nullptr);
+            song.setMixFxSlotPreset(4, 0, 0);
+            expect(duckOf(song, 4)->getKeySource() == song.getEngine().getAudioTrack(0), "Sidechain Pump still pumps");
+            juce::String error;
+            expect(song.save(error), error);
+            const auto folder = song.getProject().getFolder();
+            song.newSong();
+            expect(song.open(folder, error), error);
+            expectWithinAbsoluteError(duckOf(song, 6)->mix->getCurrentValue(), .45f, .01f);
+            expectWithinAbsoluteError(duckOf(song, 7)->mix->getCurrentValue(), .75f, .01f);
+            for (int t : { 6, 7 })
+                expectWithinAbsoluteError(duckOf(song, t)->threshold->getCurrentValue(), -18.f, .1f);
+            expect(duckOf(song, 4)->getKeySource() != nullptr);
+        }
+
         beginTest("Each track of a new song is heard, at a sensible level");
         Session s;
         s.setBpm(200);
@@ -736,6 +953,11 @@ namespace Kush
             view.routeButton(Button::Start, true);
             view.routeButton(Button::Start, false);
             expect(view.title == nullptr && !view.getSession().isPlaying());
+            expect(view.getCouch().menuTitle().contains("Compositions"));
+            frame(0);
+            view.pointerDown({ 550, 174 }, false);
+            view.releasePointer();
+            expect(!view.getCouch().isMenuOpen());
 
             beginTest("Mouse navigation, dragging and release in a letterboxed window");
             view.setSize(960, 720);
@@ -809,14 +1031,14 @@ namespace Kush
             expect(s.mixer(1).volumeDb.load() < -16.f);
             click(1190, 676);
             expect(c.isMenuOpen());
-            click(410, 225);
+            click(410, 172);
             expect(c.menuItems().front().name == "Swing");
-            click(864, 225);
+            click(864, 172);
             expect(c.menuItems().front().name == "Tempo");
             const auto bpm = s.getBpm();
-            click(933, 271);
+            click(933, 218);
             expectEquals(s.getBpm(), bpm + 1);
-            click(346, 271);
+            click(346, 218);
             expectEquals(s.getBpm(), bpm);
             click(190, 594);
             expect(!c.isMenuOpen() && s.hugeEnabled(), "outside click closes menu without touching the mix");
@@ -1175,6 +1397,63 @@ struct CouchTests : juce::UnitTest
             expect(song.mixer(5).name == "Super Saw 2", "a second Super Saw is numbered");
         }
 
+        beginTest("All bars finds, fixes and removes off-key notes");
+        {
+            Session song;
+            Couch couch(song);
+            song.edit([](Groove& g)
+            {
+                auto& p = g.scenes[0].patterns[2];
+                p = {};
+                p.setSteps(64);
+                p.add({ 0, 2, 45, 100 });
+                p.add({ 20, 2, 46, 100 });   // A# isn't in A minor
+                p.add({ 50, 4, 48, 100 });
+            });
+            const auto notes = [&]() -> const std::vector<Note>& { return song.getGroove().scenes[0].patterns[2].notes; };
+            const auto step = [&](Button b, int expected) { tap(couch, b); expectEquals(couch.cursorStep(), expected); };
+            tap(couch, Button::RT); tap(couch, Button::RB); tap(couch, Button::RB);
+            expect(couch.page() == Couch::Page::Steps && !couch.isOverview());
+            tap(couch, Button::R3);
+            expect(couch.isOverview());
+            step(Button::Y, 20);
+            expect(couch.isOutOfKey(couch.cursorPitch()));
+            step(Button::Right, 50);
+            step(Button::Right, 0);
+            step(Button::Left, 50);
+            step(Button::Left, 20);
+            tap(couch, Button::Up);
+            expect(notes()[1] == Note { 20, 2, 47, 100 }, "moved onto the key");
+            step(Button::Y, 20);
+            expect(couch.message() == "Every note is in key");
+            tap(couch, Button::B);
+            expectEquals((int) notes().size(), 2);
+            expect(couch.selectedNote() != nullptr, "goes to the nearest one left");
+            tap(couch, Button::L3);
+            expectEquals((int) notes().size(), 3);
+            const auto flick = [&](float x, float y, int bar)
+            {
+                couch.tick(.016, { x, y });
+                couch.tick(.016, { x, y });
+                couch.tick(.016, {});
+                expectEquals(couch.cursorStep() / kStepsPerBar, bar);
+            };
+            couch.selectBar(0);
+            flick(1, 0, 1);
+            expectEquals(couch.cursorStep(), 20, "the bar's first note");
+            flick(1, 0, 2);   // empty
+            expect(couch.selectedNote() == nullptr);
+            flick(1, 0, 3);
+            flick(1, 0, 0);
+            flick(-1, 0, 3);
+            flick(0, 1, 3);   // one line: nowhere to go
+            song.edit([](Groove& g) { g.scenes[0].patterns[2].setSteps(128); });
+            flick(0, -1, 7);
+            flick(0, 1, 3);
+            tap(couch, Button::A);
+            expect(!couch.isOverview() && couch.page() == Couch::Page::Steps);
+        }
+
         beginTest("The Scenes page switches between one scene and the whole song");
         tap(c, Button::R3);
         expect(s.isSongMode() && !s.isPlaying());
@@ -1351,7 +1630,7 @@ struct CouchTests : juce::UnitTest
         tap(c, Button::L3);
         tap(c, Button::L3);
         expect(!c.isBreak());
-        tap(c, Button::R3);
+        c.redoAction();
         expect(c.isBreak());
         juce::String error;
         expect(s.save(error), error);
@@ -1525,6 +1804,31 @@ struct JamTests : juce::UnitTest
             expectWithinAbsoluteError(recorded.getSample(0, 0), .5f, .0001f);
             expectWithinAbsoluteError(recorded.getSample(1, 0), -.5f, .0001f);
         }
+        beginTest("Jam reaches more than four octaves on every melodic track and in every key");
+        {
+            Session song;
+            Couch couch(song);
+            for (int scale = 0; scale < (int) Scales::all.size(); ++scale)
+                for (int root = 0; root < 12; ++root)
+                {
+                    song.edit([&](Groove& g) { changeKey(g, { root, scale }); });
+                    while (couch.track() < 2) { couch.button(Button::RB, true); couch.button(Button::RB, false); }
+                    for (int t = 2; t < kTracks; ++t)
+                    {
+                        for (int i = 0; i < 12; ++i) couch.shiftJamOctave(-1);
+                        const int low = couch.jamPitch(0), lowest = couch.jamOctave();
+                        for (int i = 0; i < 12; ++i) couch.shiftJamOctave(1);
+                        expect(couch.jamOctave() - lowest >= 5 && couch.jamPitch(7) - low > 60);
+                        for (int pad = 1; pad < 8; ++pad) expect(couch.jamPitch(pad) > couch.jamPitch(pad - 1), "no doubled pads at the top");
+                        const int kept = couch.jamOctave();
+                        couch.button(Button::RB, true); couch.button(Button::RB, false);
+                        couch.button(Button::LB, true); couch.button(Button::LB, false);
+                        expectEquals(couch.jamOctave(), kept, "each track keeps its own");
+                        couch.button(Button::RB, true); couch.button(Button::RB, false);
+                    }
+                    while (couch.track() != 0) { couch.button(Button::RB, true); couch.button(Button::RB, false); }
+                }
+        }
         beginTest("Losing the input aborts the take without writing silence");
         {
             LoopCapture capture(100, 0, 1, 44100);
@@ -1584,6 +1888,32 @@ struct JamTests : juce::UnitTest
         expectEquals(notes()[0].step, 0);
         tap(Button::L3);
         expectEquals((int) notes().size(), 1, "undo takes back one note");
+        beginTest("Notes show while they're recorded, and light their pads as the loop plays them");
+        s.edit([](Groove& g) { g.scenes[0].patterns[2].notes.clear(); });
+        expect(waitFor([&] { return s.getStep() >= 3.9 && s.getStep() < 4.4; }, 6000, tick));
+        c.button(Button::A, true);
+        expect(waitFor([&] { return s.getStep() >= 6.6; }, 3000, tick));
+        const auto fresh = c.notesBeingRecorded(0);
+        expect(notes().empty() && fresh.size() == 1, "shown before it's written");
+        if (!fresh.empty())
+            expect(fresh[0].step == 4 && fresh[0].length >= 2 && fresh[0].pitch == c.jamPitch(5));
+        c.button(Button::A, false);
+        expect(waitFor([&] { return notes().size() == 1; }, 1000, tick));
+        expect(c.notesBeingRecorded(0).empty());
+        const auto onlyLit = [&](int pad, int octaves)
+        {
+            const auto glow = c.jamGlow();
+            for (int i = 0; i < 8; ++i)
+                if ((glow[(size_t) i].level > 0) != (i == pad)) return false;
+            return glow[(size_t) pad].octaves == octaves;
+        };
+        expect(waitFor([&] { return s.getStep() > 4.1 && s.getStep() < 5.5 && onlyLit(5, 0); }, 6000, tick));
+        c.shiftJamOctave(1);
+        expect(waitFor([&] { return s.getStep() > 4.1 && s.getStep() < 5.5 && onlyLit(5, -1); }, 6000, tick), "from another octave");
+        c.shiftJamOctave(-1);
+        expect(waitFor([&] { return s.getStep() > 9; }, 3000, tick));
+        for (auto& pad : c.jamGlow()) expect(pad.level == 0);
+
         beginTest("Keyboard recording preserves pitch and touch");
         c.midiNote(66, 73);
         expect(c.midiDown(66));
@@ -2078,6 +2408,56 @@ struct VisualsTests : juce::UnitTest
 };
 static VisualsTests visualsTests;
 
+struct LibraryTests : juce::UnitTest
+{
+    LibraryTests() : UnitTest("Profile library", "library") {}
+    void runTest() override
+    {
+        beginTest("Create, duplicate, archive and restore within a separate profile");
+        Session s;
+        Couch c(s);
+        auto tap = [&](Button b) { c.button(b, true); c.button(b, false); };
+        const auto original = Session::listSongs();
+        c.showLibrary();
+        tap(Button::Down);
+        tap(Button::A);
+        tap(Button::Up);
+        tap(Button::A);
+        expect(s.profileId() > 0);
+        tap(Button::A);
+        expect(!c.isMenuOpen());
+        juce::String error;
+        expect(s.save(error), error);
+        c.showLibrary();
+        expect(Session::listSongs() == original);
+        expect(Session::listSongs(s.libraryRoot()).size() == 1);
+        tap(Button::Up);
+        tap(Button::A);
+        tap(Button::Down);
+        tap(Button::A);
+        expect(Session::listSongs(s.libraryRoot()).size() == 2);
+        tap(Button::Up);
+        tap(Button::A);
+        tap(Button::Down);
+        tap(Button::Down);
+        tap(Button::A);
+        expect(Session::listSongs(s.libraryRoot()).size() == 1);
+        tap(Button::Down);
+        tap(Button::Down);
+        tap(Button::A);
+        tap(Button::Down);
+        tap(Button::A);
+        tap(Button::A);
+        expect(Session::listSongs(s.libraryRoot()).size() == 2);
+        tap(Button::B);
+        tap(Button::Up);
+        tap(Button::A);
+        tap(Button::A);
+        expect(!c.isMenuOpen());
+    }
+};
+static LibraryTests libraryTests;
+
 /** KushTests [category]: all the tests, or one part of them, so parts can run side by side. */
 int main(int argc, char** argv)
 {
@@ -2090,6 +2470,12 @@ int main(int argc, char** argv)
     }
     AppIdentity::testRoot() = juce::File::createTempFile("kush-tests");
     AppIdentity::testRoot().createDirectory();
+    {
+        // Settings outlive a run: start from the defaults, whatever the last one left.
+        Session s;
+        s.setSetting("KushWizard", "0");
+        s.setSetting("KushVisuals", "1");
+    }
 
     struct Runner : juce::UnitTestRunner
     {

@@ -421,6 +421,36 @@ namespace Kush
                             val = std::sin(ph * juce::MathConstants<float>::twoPi) * decay
                                   + s.character * 0.35f * std::sin(ph * 3.0f * juce::MathConstants<float>::twoPi) * decay;
                         }
+                        else if (s.engineName == "Dub Siren")
+                        {
+                            const float sweep = 1.0f + (0.4f + s.depth * 1.4f) * std::sin(t * 4.5f + u * 2.5f);
+                            const float p = ph * sweep;
+                            val = ((p - std::floor(p)) < 0.5f ? 0.85f : -0.85f) * (0.75f + 0.25f * std::sin(t * 9.0f));
+                        }
+                        else if (s.engineName == "Acid 303")
+                        {
+                            const float sawA = 2.0f * (ph - std::floor(ph)) - 1.0f;
+                            const float squelch = std::sin(ph * juce::MathConstants<float>::twoPi * (3.0f + s.bite * 5.0f)) * s.bite * 0.55f;
+                            val = std::tanh((sawA + squelch) * (1.2f + s.depth * 1.5f));
+                        }
+                        else if (s.engineName == "Reese & Hoover")
+                        {
+                            const float p1 = ph, p2 = ph * (1.05f + s.depth * 0.12f);
+                            const float s1 = 2.0f * (p1 - std::floor(p1)) - 1.0f;
+                            const float s2 = 2.0f * (p2 - std::floor(p2)) - 1.0f;
+                            val = std::tanh((s1 + s2 + 0.6f * std::sin(ph * juce::MathConstants<float>::pi)) * 0.65f);
+                        }
+                        else if (s.engineName == "Chip & Lo-Fi")
+                        {
+                            const float raw = ((ph - std::floor(ph)) < 0.25f ? 0.8f : -0.8f);
+                            val = std::round(raw * 4.0f) / 4.0f;
+                        }
+                        else if (s.engineName == "Vocal Synth")
+                        {
+                            const float formant = std::sin(ph * juce::MathConstants<float>::twoPi * (2.5f + s.brightness * 3.5f));
+                            const float carrier = std::sin(ph * juce::MathConstants<float>::twoPi + 0.4f * std::sin(t * 5.0f));
+                            val = juce::jlimit(-1.0f, 1.0f, 0.55f * carrier + 0.45f * formant * (0.5f + 0.5f * std::sin(u * 3.14159f)));
+                        }
                         else
                         {
                             // Classic Analog / Sampler blend

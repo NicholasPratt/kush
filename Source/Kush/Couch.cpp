@@ -7,7 +7,7 @@ namespace Kush
 {
     namespace
     {
-        constexpr int kLowestPitch = 24, kHighestPitch = 96;
+        constexpr int kLowestPitch = 12, kHighestPitch = 127;
         int wrap(int v, int size) { return (v % size + size) % size; }
         bool isDirection(Button b) { return b >= Button::Up && b <= Button::Right; }
         // The pads of the kit under the eight Jam buttons, the ones you want most first.
@@ -140,6 +140,8 @@ namespace Kush
                 say(session.finishLoopRecording(b == Button::B));
             return;
         }
+        if (library && (b == Button::Back || b == Button::B)) return libraryBack();
+        if (library && b == Button::Start) return;
         if (b != Button::A) tappedHeader = -1;
         const bool jamming = currentPage == Page::Jam && !menuOpen && !isLooper();
         if (b == Button::Start)
@@ -152,7 +154,13 @@ namespace Kush
         {
             if (b == Button::Back || b == Button::B) return finishGrooves(false);
             if (b == Button::A) return finishGrooves(true);
-            if (b == Button::X) { onePart = !onePart; return selectGroove(preset); }
+            if (b == Button::X)
+            {
+                grooveScope = grooveScope == GrooveScope::FullScene ? GrooveScope::FullSong
+                            : grooveScope == GrooveScope::FullSong  ? GrooveScope::OneTrack
+                                                                    : GrooveScope::FullScene;
+                return selectGroove(preset);
+            }
             if (b == Button::Y)
             {
                 if (onFlourish) onFlourish("surprise");
@@ -292,6 +300,8 @@ namespace Kush
                 }
                 if (currentPage == Page::Scenes)
                     return playSong(!session.isSongMode());
+                if (currentPage == Page::Steps)
+                    return toggleOverview();
                 if (!jamming)
                     return redoAction();
                 return toggleRecording();
@@ -699,7 +709,7 @@ namespace Kush
         session.edit([&](Groove& g)
         {
             auto& value = g.scenes[(size_t) targetScene()].octaves[(size_t) currentTrack];
-            value = juce::jlimit(-2, 2, value + by);
+            value = juce::jlimit(-kMaxPartOctave, kMaxPartOctave, value + by);
         });
     }
 
@@ -731,9 +741,10 @@ namespace Kush
             say("Couldn't autosave: " + error);
         wasPlaying = session.isPlaying();
         wasSong = session.isSongMode();
+        savedBpm = session.getBpm();
         if (wasSong) session.setSongMode(false);
         menuOpen = browsing = true;
-        onePart = currentPage == Page::Steps;
+        grooveScope = currentPage == Page::Steps ? GrooveScope::OneTrack : GrooveScope::FullScene;
         const int saved = sceneMenu ? session.getGroove().scenes[(size_t) sceneColumn].patterns[0].preset : pattern().preset;
         selectGroove(juce::isPositiveAndBelow(saved, Library::size) ? saved : preset);
     }
@@ -741,7 +752,10 @@ namespace Kush
     void Couch::selectGroove(int number)
     {
         preset = wrap(number, Library::size);
-        candidate = Library::arrange(session.getGroove(), session.getScene(), preset, onePart ? currentTrack : -1);
+        // Preview immediately at the genre's authentic BPM!
+        session.previewBpm(Library::style(preset).bpm);
+        candidate = Library::arrange(session.getGroove(), session.getScene(), preset,
+                                     grooveScope == GrooveScope::OneTrack ? currentTrack : -1);
         session.auditionScene(candidate);
     }
 
@@ -751,14 +765,39 @@ namespace Kush
         browsing = false;
         menuOpen = sceneMenu;
         session.auditionScene(std::nullopt);
+        // Always restore savedBpm first so Cancel leaves tempo untouched AND Apply records savedBpm in Undo!
+        session.previewBpm(savedBpm);
         if (apply)
         {
             const int scene = session.getScene();
+            const auto& st = Library::style(preset);
+            const auto& k = Library::kit(preset);
+            if (grooveScope == GrooveScope::FullSong)
+            {
+                session.edit([&](Groove& g) { Library::arrangeFullSong(g, preset); }, false, (double) st.bpm);
+                session.applySends(k.reverb, k.echo);
+                session.setSongMode(true);
+                step = juce::jmin(step, pattern().steps - 1);
+                say("Full 8-scene song  /  " + juce::String(st.name) + "  /  " + Library::name(preset) + "  /  L3 undo");
+                return;
+            }
             std::optional<double> tempo;
-            if (scene == 0) tempo = Library::style(preset).bpm;
-            session.edit([&](Groove& g) { g.scenes[(size_t) scene] = candidate; }, false, tempo);
+            if (scene == 0) tempo = (double) st.bpm;
+            if (grooveScope == GrooveScope::FullScene)
+            {
+                session.edit([&](Groove& g)
+                {
+                    Library::applyGenrePalette(g, preset, scene == 0);
+                    g.scenes[(size_t) scene] = Library::arrange(g, scene, preset, -1);
+                }, false, tempo);
+                session.applySends(k.reverb, k.echo);
+            }
+            else
+            {
+                session.edit([&](Groove& g) { g.scenes[(size_t) scene] = candidate; }, false, tempo);
+            }
             step = juce::jmin(step, pattern().steps - 1);
-            say(juce::String(Library::style(preset).name) + "   /   " + Library::name(preset) + "   /   L3 undo");
+            say(juce::String(st.name) + "   /   " + Library::name(preset) + "   /   L3 undo");
         }
         if (wasSong) session.setSongMode(true);
         if (!apply && wasPlaying != session.isPlaying()) session.togglePlay();
@@ -853,8 +892,122 @@ namespace Kush
     }
 
     //==============================================================================
+    void Couch::toggleOverview()
+    {
+        letGo();
+        overview = !overview;
+        if (overview && selectedNote() == nullptr && !pattern().notes.empty())
+            moveInOverview(1, 0);
+    }
+
+    void Couch::selectBar(int bar)
+    {
+        const auto& p = pattern();
+        step = juce::jlimit(0, p.steps / kStepsPerBar - 1, bar) * kStepsPerBar;
+        for (const auto& n : p.notes)
+            if (n.step >= step && n.step < step + kStepsPerBar)
+                return selectNote(n);
+    }
+
+    void Couch::selectNote(const Note& n)
+    {
+        step = n.step;
+        if (isDrums()) drumRow = juce::jlimit(0, kDrumRows - 1, n.pitch - kFirstDrumNote);
+        else pitches[(size_t) currentTrack] = n.pitch;
+    }
+
+    void Couch::moveInOverview(int dx, int dy)
+    {
+        const auto& notes = pattern().notes;
+        if (notes.empty()) return;
+        const auto* selected = selectedNote();
+        if (dy != 0 && selected != nullptr && !isDrums())
+        {
+            // Along the key, so a wrong note lands on a right one.
+            const auto old = *selected;
+            auto note = old;
+            note.pitch = session.getGroove().sceneKey(session.getScene()).step(old.pitch, dy);
+            if (note.pitch < kLowestPitch || note.pitch > kHighestPitch) return;
+            editPattern([&](Pattern& p) { p.remove(old.step, old.pitch); p.add(note); });
+            selectNote(note);
+            preview(note.pitch, note.velocity);
+            return;
+        }
+        if (dy != 0)   // drums: the nearest hit a bar away
+        {
+            const int to = wrap(step - dy * kStepsPerBar, pattern().steps);
+            selectNote(*std::min_element(notes.begin(), notes.end(), [to](auto& a, auto& b) { return std::abs(a.step - to) < std::abs(b.step - to); }));
+            return;
+        }
+        int index = 0;
+        if (selected != nullptr)
+            index = wrap((int) (selected - notes.data()) + dx, (int) notes.size());
+        else
+        {
+            const int after = (int) (std::find_if(notes.begin(), notes.end(), [this](auto& n) { return n.step >= step; }) - notes.begin());
+            index = wrap(dx > 0 ? after : after - 1, (int) notes.size());
+        }
+        const auto note = notes[(size_t) index];
+        selectNote(note);
+        preview(note.pitch, note.velocity);
+    }
+
+    void Couch::removeSelected()
+    {
+        const auto* selected = selectedNote();
+        if (selected == nullptr) return;
+        const auto note = *selected;
+        editPattern([&](Pattern& p) { p.remove(note.step, note.pitch); });
+        step = note.step;
+        if (!pattern().notes.empty())
+        {
+            const auto& notes = pattern().notes;
+            selectNote(*std::min_element(notes.begin(), notes.end(), [&](auto& a, auto& b) { return std::abs(a.step - note.step) < std::abs(b.step - note.step); }));
+        }
+        say("Removed   /   L3 undoes");
+    }
+
+    void Couch::pressOverview(Button b)
+    {
+        const auto& p = pattern();
+        if (b == Button::A)
+            toggleOverview();
+        else if (b == Button::B)
+            removeSelected();
+        else if (b == Button::X)
+        {
+            // The note that started last: what you just heard. In a chord, the one that's out of key.
+            const auto pos = session.position();
+            if (!session.isPlaying() || pos.elapsed < 0 || pos.scene != session.getScene())
+                return say("Press Start, then grab a note as you hear it");
+            if (p.notes.empty()) return;
+            const double now = std::fmod(pos.elapsed, (double) p.steps);
+            const auto age = [&](const Note& n) { return now >= n.step ? now - n.step : now - n.step + p.steps; };
+            selectNote(*std::min_element(p.notes.begin(), p.notes.end(), [&](const Note& a, const Note& b2)
+            {
+                if (a.step != b2.step) return age(a) < age(b2);
+                if (isOutOfKey(a.pitch) != isOutOfKey(b2.pitch)) return isOutOfKey(a.pitch);
+                return a.pitch > b2.pitch;
+            }));
+        }
+        else if (b == Button::Y && !isDrums())
+        {
+            const auto* selected = selectedNote();
+            const int count = (int) p.notes.size(), from = selected != nullptr ? (int) (selected - p.notes.data()) : -1;
+            for (int i = 1; i <= count; ++i)
+                if (const auto note = p.notes[(size_t) wrap(from + i, count)]; isOutOfKey(note.pitch))
+                {
+                    selectNote(note);
+                    preview(note.pitch, note.velocity);
+                    return;
+                }
+            say("Every note is in key");
+        }
+    }
+
     void Couch::pressSteps(Button b)
     {
+        if (isOverview()) return pressOverview(b);
         if (b == Button::A)
             placeOrGrab();
         else if (b == Button::B)
@@ -950,6 +1103,7 @@ namespace Kush
 
     void Couch::moveInSteps(int dx, int dy)
     {
+        if (isOverview()) return moveInOverview(dx, dy);
         if (stroke && grabbed)
         {
             const auto* n = pattern().at(grabStep, cursorPitch());
@@ -1089,9 +1243,64 @@ namespace Kush
     int Couch::jamPitch(int pad) const
     {
         if (isDrums())
-            return kFirstDrumNote + (isBreak() ? pad + (octave != 0 ? 8 : 0) : kJamDrums[octave != 0 ? 1 : 0][(size_t) pad]);
-        const int base = (roleOf(currentTrack) == Role::Bass ? 33 : 57) + octave * 12;
+            return kFirstDrumNote + (isBreak() ? pad + (jamOctave() != 0 ? 8 : 0) : kJamDrums[jamOctave() != 0 ? 1 : 0][(size_t) pad]);
+        const int base = (roleOf(currentTrack) == Role::Bass ? 33 : 57) + jamOctave() * 12;
         return juce::jlimit(0, 127, noteInKey(session.getGroove().sceneKey(session.getScene()), base, pad));
+    }
+
+    void Couch::shiftJamOctave(int by)
+    {
+        auto& octave = jamOctaves[(size_t) currentTrack];
+        if (isDrums())
+        {
+            octave = juce::jlimit(0, 1, octave + by);
+            return;
+        }
+        // As far as all eight pads still have MIDI notes of their own.
+        const int base = roleOf(currentTrack) == Role::Bass ? 33 : 57;
+        const auto key = session.getGroove().sceneKey(session.getScene());
+        const int span = noteInKey(key, 57, 7) - noteInKey(key, 57, 0);
+        int lowest = 0, highest = 0;
+        while (lowest > -3 && base + 12 * (lowest - 1) >= 0) --lowest;
+        while (noteInKey(key, base, 0) + 12 * (highest + 1) + span <= 127) ++highest;
+        octave = juce::jlimit(lowest, highest, octave + by);
+    }
+
+    std::array<Couch::PadGlow, 8> Couch::jamGlow() const
+    {
+        std::array<PadGlow, 8> glow;
+        const auto pos = session.position();
+        if (!session.isPlaying() || pos.elapsed < 0) return glow;
+        const auto& p = session.getGroove().scenes[(size_t) pos.scene].patterns[(size_t) currentTrack];
+        const double now = std::fmod(pos.elapsed, (double) p.steps);
+        std::array<int, 8> padPitch;
+        for (int i = 0; i < 8; ++i) padPitch[(size_t) i] = jamPitch(i);
+        for (const auto& n : p.notes)
+        {
+            const double into = now - n.step;
+            if (into < 0 || into >= n.length) continue;
+            auto pad = std::find(padPitch.begin(), padPitch.end(), n.pitch);
+            if (pad == padPitch.end() && !isDrums())
+                pad = std::find_if(padPitch.begin(), padPitch.end(), [&](int pitch) { return (pitch - n.pitch) % 12 == 0; });
+            if (pad == padPitch.end()) continue;
+            auto& g = glow[(size_t) (pad - padPitch.begin())];
+            const int away = (n.pitch - *pad) / 12;
+            // The pad's own note wins over one from another octave.
+            if (g.level > 0 && std::abs(g.octaves) < std::abs(away)) continue;
+            const float level = 1.0f - 0.5f * (float) (into / n.length);
+            g = { std::abs(away) < std::abs(g.octaves) ? level : juce::jmax(g.level, level), away };
+        }
+        return glow;
+    }
+
+    std::vector<Note> Couch::notesBeingRecorded(int scene) const
+    {
+        std::vector<Note> notes;
+        const int steps = session.getGroove().scenes[(size_t) scene].patterns[(size_t) currentTrack].steps;
+        for (const auto& take : takes)
+            if (take.scene == scene && take.track == currentTrack && take.step < steps)
+                notes.push_back({ take.step, juce::jlimit(1, steps - take.step, juce::roundToInt(take.held)), take.pitch, take.velocity });
+        return notes;
     }
 
     void Couch::midiNote(int pitch, int velocity)
@@ -1212,7 +1421,8 @@ namespace Kush
             for (int i = 0; i < kDrumRows; ++i)
                 p.add({ i * cuts.bars, cuts.bars, kFirstDrumNote + i, 120 });
         });
-        step = drumRow = macroRow = octave = 0;
+        step = drumRow = macroRow = 0;
+        jamOctaves[(size_t) currentTrack] = 0;
         if (slot != session.getScene()) session.launch(slot);
         trackHeader = trackMenu = slicing = menuOpen = false;
         currentPage = Page::Steps;
@@ -1515,8 +1725,132 @@ namespace Kush
         return items;
     }
 
+    static juce::String profileName(int id)
+    {
+        return id == 0 ? juce::String("Default") : "Player " + juce::String(id);
+    }
+
+    void Couch::showLibrary()
+    {
+        if (exportIn > 0 || !takes.empty()) return say("Finish recording or exporting first");
+        if (session.needsSaving() && !saveNow()) return;
+        letGo();
+        session.stop();
+        profileCount = session.getSetting("KushPlayers", "0").getIntValue();
+        session.selectProfile(juce::jlimit(0, profileCount, session.getSetting("KushPlayer", "0").getIntValue()));
+        currentPage = Page::Scenes;
+        sceneColumn = step = currentTrack = 0;
+        voices = trackHeader = looperOpen = mixRack = false;
+        menuOpen = choosingSong = library = true;
+        archived = profiles = false;
+        refreshLibrary();
+    }
+
+    void Couch::refreshLibrary()
+    {
+        selectedSong = juce::File();
+        menuCursor = 0;
+        auto root = session.libraryRoot();
+        songs = Session::listSongs(archived ? root.getChildFile(".archive") : root);
+    }
+
+    juce::String Couch::libraryTitle() const
+    {
+        if (profiles) return "Choose a profile";
+        if (selectedSong != juce::File()) return selectedSong.getFileName();
+        return profileName(session.profileId()) + (archived ? "  /  Archive" : "  /  Compositions") + "  (" + juce::String((int) songs.size()) + ")";
+    }
+
+    void Couch::libraryBack()
+    {
+        if (selectedSong != juce::File())
+        {
+            selectedSong = juce::File();
+            menuCursor = libraryRow;
+            return;
+        }
+        profiles = !profiles && !archived;
+        archived = false;
+        refreshLibrary();
+    }
+
+    std::vector<Couch::MenuItem> Couch::libraryItems()
+    {
+        std::vector<MenuItem> rows;
+        auto back = [this] { libraryBack(); };
+        if (profiles)
+        {
+            for (int id = 0; id <= profileCount + 1; ++id)
+            {
+                const bool create = id > profileCount;
+                rows.push_back({ create ? juce::String("+ New profile") : profileName(id),
+                    create ? profileName(id) : juce::String(id == session.profileId() ? "Active" : ""), {}, [this, id, create]
+                {
+                    if (create) session.setSetting("KushPlayers", juce::String(++profileCount));
+                    session.setSetting("KushPlayer", juce::String(id));
+                    session.selectProfile(id);
+                    profiles = false;
+                    refreshLibrary();
+                } });
+            }
+            return rows;
+        }
+        if (selectedSong != juce::File())
+        {
+            if (!archived)
+            {
+                rows.push_back({ "Open", {}, {}, [this] { openSong(selectedSong); } });
+                rows.push_back({ "Duplicate", {}, {}, [this]
+                {
+                    auto copy = session.libraryRoot().getNonexistentChildFile(selectedSong.getFileName() + " copy", "", true);
+                    auto staging = session.libraryRoot().getChildFile("." + juce::Uuid().toString());
+                    if (!selectedSong.copyDirectoryTo(staging) || !staging.moveFileTo(copy))
+                        return say("Could not duplicate composition");
+                    refreshLibrary();
+                    say("Created " + copy.getFileName());
+                } });
+            }
+            rows.push_back({ archived ? "Restore" : "Archive", {}, {}, [this]
+            {
+                auto root = session.libraryRoot();
+                if (!archived) root = root.getChildFile(".archive");
+                auto dest = root.getNonexistentChildFile(selectedSong.getFileName(), "", true);
+                if (root.createDirectory().failed() || !selectedSong.moveFileTo(dest))
+                    return say("Could not move composition");
+                refreshLibrary();
+                say(archived ? "Restored" : "Archived");
+            } });
+            rows.push_back({ "Back", {}, {}, back });
+            return rows;
+        }
+        if (!archived)
+        {
+            rows.push_back({ "+ New composition", {}, {}, [this]
+            {
+                session.newSong();
+                library = menuOpen = choosingSong = false;
+                say(session.getName());
+            } });
+            rows.push_back({ "Switch or add profile", profileName(session.profileId()), {}, back });
+        }
+        rows.push_back({ archived ? "Back to compositions" : "View archive", {}, {}, [this]
+        {
+            archived = !archived;
+            refreshLibrary();
+        } });
+        for (const auto& song : songs)
+            rows.push_back({ song.getFileName(), song.getChildFile(Project::kProjectFileName).getLastModificationTime().formatted("%d %b %Y"), {}, [this, song]
+            {
+                libraryRow = menuCursor;
+                selectedSong = song;
+                menuCursor = 0;
+            } });
+        return rows;
+    }
+
     std::vector<Couch::MenuItem> Couch::menuItems()
     {
+        if (library) return libraryItems();
         std::vector<MenuItem> items;
         if (noteMenu)
         {
@@ -1697,7 +2031,8 @@ namespace Kush
                     const int index = (int) g.tracks[(size_t) currentTrack].module();
                     g.switchModule(currentTrack, (Module) wrap(index + by, 4));
                 });
-                step = macroRow = drumRow = octave = 0;
+                step = macroRow = drumRow = 0;
+                jamOctaves[(size_t) currentTrack] = 0;
                 voices = false;
                 // The rows above Module change with it: stay on Module.
                 const auto rows = menuItems();
@@ -1898,7 +2233,7 @@ namespace Kush
         } });
         items.push_back({ "Open a song", {}, {}, [this]
         {
-            songs = Session::listSongs();
+            songs = Session::listSongs(session.libraryRoot());
             if (songs.empty())
                 return say("No saved songs yet");
             choosingSong = true;
@@ -1907,6 +2242,7 @@ namespace Kush
         items.push_back({ "Export WAV", {}, {}, [this] { say("Exporting " + session.getName() + "..."); exportIn = 3; } });
         items.push_back({ "Undo", session.canUndo() ? "Available" : "Nothing", {}, [this] { undoAction(); } });
         items.push_back({ "Redo", session.canRedo() ? "Available" : "Nothing", {}, [this] { redoAction(); } });
+        items.push_back({ "Profiles and compositions", {}, {}, [this] { showLibrary(); } });
         items.push_back({ "Quit", {}, {}, [this] { if (onQuit) onQuit(); } });
         return items;
     }
@@ -1930,7 +2266,7 @@ namespace Kush
         takes.clear();
         if (!session.open(folder, error))
             return say(error);
-        menuOpen = choosingSong = false;
+        library = menuOpen = choosingSong = false;
         sceneColumn = step = 0;
         say(session.getName());
     }
@@ -1981,20 +2317,36 @@ namespace Kush
                 lengthMoved = true;
                 resizePattern(sticks.leftY > 0 ? 1 : -1);
             }
-            // Left stick: up an octave, or the kit's other eight pads. A flick, then back to the middle.
+            // Left stick: up or down an octave, or the kit's other eight pads. A flick, then back to the middle.
             if (std::abs(sticks.leftX) < 0.35f)
                 octaveMoved = false;
             else if (!octaveMoved && std::abs(sticks.leftX) > 0.6f)
             {
                 octaveMoved = true;
-                octave = juce::jlimit(-2, 2, octave + (sticks.leftX > 0 ? 1 : -1));
+                shiftJamOctave(sticks.leftX > 0 ? 1 : -1);
             }
         }
 
         // The left stick is a D-pad everywhere else.
         int direction = -1;
         const bool automating = currentPage == Page::Auto && !menuOpen;
-        if (!jamming && !automating)
+        const bool zoomedOut = isOverview() && !menuOpen;
+        if (zoomedOut)
+        {
+            // The D-pad goes from note to note, and flicks of the stick from bar to bar, or a line up or down.
+            const bool across = std::abs(sticks.leftX) > std::abs(sticks.leftY);
+            const float push = across ? sticks.leftX : sticks.leftY;
+            if (std::abs(push) < 0.35f)
+                barMoved = false;
+            else if (!barMoved && std::abs(push) > 0.6f)
+            {
+                barMoved = true;
+                const int bars = pattern().steps / kStepsPerBar, bar = step / kStepsPerBar;
+                const int to = across ? wrap(bar + (push > 0 ? 1 : -1), bars) : bar + (push > 0 ? -1 : 1) * barsPerLine(bars);
+                if (juce::isPositiveAndBelow(to, bars)) selectBar(to);
+            }
+        }
+        if (!jamming && !automating && !zoomedOut)
         {
             const bool across = std::abs(sticks.leftX) > std::abs(sticks.leftY);
             const float push = across ? sticks.leftX : sticks.leftY;
@@ -2095,6 +2447,10 @@ namespace Kush
                 if (clipAction().isEmpty()) return { { Button::A, "Play scene" }, { Button::X, "Mute track" } };
                 return { { Button::A, "Play scene" }, { Button::X, "Mute track" }, { Button::Y, clipAction() }, { Button::B, "Hold to clear" } };
             case Page::Steps:
+                if (isOverview() && isDrums())
+                    return { { Button::Left, "Note" }, { Button::X, "Grab playing" }, { Button::B, "Remove" }, { Button::A, "Close up" }, { Button::L3, "Undo" } };
+                if (isOverview())
+                    return { { Button::Left, "Note" }, { Button::Up, "Pitch" }, { Button::X, "Grab playing" }, { Button::Y, "Next off-key" }, { Button::B, "Remove" }, { Button::A, "Close up" } };
                 if (isBreak())
                     return { { Button::A, "Slice" }, { Button::X, advanced ? "Edit note" : "Loudness" }, { Button::Y, "Remix" }, { Button::B, "Remove" }, { Button::L3, "Undo" } };
                 if (isDrums())

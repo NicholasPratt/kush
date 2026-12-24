@@ -38,8 +38,10 @@ public:
     static juce::String rowFor(int pad) { return "Pad " + juce::String(pad + 1); }
     static juce::String noteNameForPad(int pad) { return juce::MidiMessage::getMidiNoteName(kFirstNote + pad, true, true, 3); }
 
-    enum class FactoryKit { empty, acoustic, electronic };
+    enum class FactoryKit { empty, acoustic, electronic, amenBreak, thinkBreak, apacheBreak, funkyBreak, techBreak, hotPantsBreak };
     static const char* kitName(FactoryKit);
+    static bool isBuiltInBreak(FactoryKit kit) { return (int) kit >= (int) FactoryKit::amenBreak; }
+    static double nativeBreakBpm(FactoryKit kit);
     FactoryKit getFactoryKit() const;
     /** Loads the full kit. Replaces sample assignments in one undo step. */
     void loadFactoryKit(FactoryKit);

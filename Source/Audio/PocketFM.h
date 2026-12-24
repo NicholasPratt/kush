@@ -98,12 +98,12 @@ namespace PocketFM
     inline float txWave5(float phase) { return phase < 0.5f ? sine(phase * 2.0f) : 0.0f; }
 
     /** The engines after Analog: 1 Classic FM (4-op TX81Z / DX7), 2 Strings, 3 Wub, 4 Super Saw,
-        5 Phat Pulse, 6 String Machine, 7 Karplus. */
-    enum Mode { FM = 1, Strings, Wub, SuperSaw, PhatPulse, StringMachine, Karplus };
+        5 Phat Pulse, 6 String Machine, 7 Karplus, 8 Dub Siren, 9 Acid 303, 10 Reese & Hoover, 11 Chip & Lo-Fi, 12 Vocal Synth. */
+    enum Mode { FM = 1, Strings, Wub, SuperSaw, PhatPulse, StringMachine, Karplus, DubSiren, Acid303, ReeseHoover, ChipLofi, Vocal };
 
     struct Synth
     {
-        static constexpr int kVoices = 6, kLine = 4096, kEnsemble = 4096;
+        static constexpr int kVoices = 6, kLine = 4096, kEnsemble = 4096, kDubDelay = 16384;
         struct Voice
         {
             Pair osc;
@@ -111,7 +111,7 @@ namespace PocketFM
             int key = -1;
             float step = 0, level = 0, velocity = 0, contour = 1, snap = 1, swell = 0;
             bool released = false;
-            std::array<float, 8> phase {};   // the oscillators of modes 4 to 8, and their LFOs
+            std::array<float, 8> phase {};   // the oscillators of modes 4 to 11, and their LFOs
             float fmFb = 0, fmFbPrev = 0;    // 2-sample-averaged operator self-feedback (Yamaha DX/TX style)
             float excite = 0, previous = 0;  // Karplus: the pick's filter and the loop filter
             int burst = 0, write = 0;
@@ -119,8 +119,15 @@ namespace PocketFM
         std::array<Voice, kVoices> voices {};
         std::array<std::array<float, kLine>, kVoices> lines {};   // Karplus: one string per voice
         std::array<float, kEnsemble> ensemble {};
-        int ensembleWrite = 0;
+        std::array<float, kDubDelay> dubL {}, dubR {};            // Dub Siren: stereo tape echo loop
+        int ensembleWrite = 0, dubWrite = 0;
         float ensembleSlow = 0, ensembleFast = 0;
+        float dubLpL = 0, dubLpR = 0;
+        float acidFreq = 0, acidEnv = 0, acidAccent = 0;
+        float acidS[4] {};
+        // Klatt 3-formant parallel stereo resonator state for Mode 12 (Vocal Synth)
+        float voxLowL[3] {}, voxBandL[3] {}, voxLowR[3] {}, voxBandR[3] {};
+        float voxVowel = 0, voxShift = 1.f;
         float low = 0, band = 0, lowR = 0, bandR = 0, motion = 0;
         unsigned seed = 5381;
         static constexpr float speeds[] { .25f, .5f, 1, 1.5f, 2, 3, 4, 6, 8 };
@@ -132,8 +139,15 @@ namespace PocketFM
             for (auto& v : voices) v = {};
             for (auto& line : lines) line.fill(0);
             ensemble.fill(0);
-            ensembleWrite = 0;
-            ensembleSlow = ensembleFast = low = band = lowR = bandR = motion = 0;
+            dubL.fill(0);
+            dubR.fill(0);
+            ensembleWrite = dubWrite = 0;
+            ensembleSlow = ensembleFast = dubLpL = dubLpR = 0;
+            acidFreq = acidEnv = acidAccent = 0;
+            for (auto& s : acidS) s = 0;
+            for (int k = 0; k < 3; ++k) voxLowL[k] = voxBandL[k] = voxLowR[k] = voxBandR[k] = 0;
+            voxVowel = 0; voxShift = 1.f;
+            low = band = lowR = bandR = motion = 0;
         }
 
         float random()
@@ -406,6 +420,294 @@ namespace PocketFM
                         v.sub -= std::floor(v.sub);
                         signal = .65f * grit + .55f * sine(v.sub);
                     }
+                    else if (mode == DubSiren)
+                    {
+                        // Authentic Jamaican Sound-System Dub Siren box (4 classic circuits via character)
+                        const float lfoHz = 0.7f + ratio * 2.1f;
+                        v.phase[1] = wrap(v.phase[1] + lfoHz / rate);
+                        const float sweepDepth = 0.25f + depth * 1.15f;
+                        if (character < 0.25f)
+                        {
+                            // Classic NJD Square Siren: analog LFO sweeps square VCO up & down
+                            const float lfo = v.phase[1] < 0.5f ? 1.f : -1.f;
+                            const float tri = 1.f - 4.f * std::abs(v.phase[1] - 0.5f);
+                            const float mod = 0.55f * tri + 0.45f * lfo;
+                            const float d = std::min(.45f, step * std::exp2(mod * sweepDepth * 0.85f));
+                            v.phase[0] = wrap(v.phase[0] + d);
+                            signal = 0.72f * pulseAt(v.phase[0], d, 0.5f);
+                        }
+                        else if (character < 0.50f)
+                        {
+                            // Lickshot / Laser Sweeper: sharp downward pitch zap + rapid flutter
+                            const float laser = std::exp2(sweepDepth * 2.2f * v.snap + 0.22f * sine(v.phase[1] * 2.f));
+                            const float d = std::min(.45f, step * laser);
+                            v.phase[0] = wrap(v.phase[0] + d);
+                            v.phase[2] = wrap(v.phase[2] + std::min(.45f, d * 1.5f));
+                            signal = 0.65f * sawAt(v.phase[0], d) + 0.35f * sine(v.phase[2]);
+                        }
+                        else if (character < 0.75f)
+                        {
+                            // Space Echo Triangle Wailer: liquid smooth rising/falling analog wail
+                            const float wail = sine(v.phase[1]);
+                            const float d = std::min(.45f, step * std::exp2(wail * sweepDepth * 0.95f));
+                            v.phase[0] = wrap(v.phase[0] + d);
+                            const float tri = 4.f * std::abs(v.phase[0] - 0.5f) - 1.f;
+                            signal = 0.62f * tri + 0.45f * sine(v.phase[0]);
+                        }
+                        else
+                        {
+                            // Sound-System Airhorn / Rave Klaxon: detuned brass horn cluster + trill
+                            const float trill = 1.f + 0.04f * depth * sine(v.phase[1] * 3.f);
+                            const float d0 = std::min(.45f, step * trill);
+                            const float d1 = std::min(.45f, step * 1.008f * trill);
+                            const float d2 = std::min(.45f, step * 1.1892f * trill); // minor 3rd horn cluster
+                            v.phase[0] = wrap(v.phase[0] + d0);
+                            v.phase[2] = wrap(v.phase[2] + d1);
+                            v.phase[3] = wrap(v.phase[3] + d2);
+                            const float hornL = 0.45f * (sawAt(v.phase[0], d0) + 0.85f * pulseAt(v.phase[2], d1, 0.35f) + 0.6f * sawAt(v.phase[3], d2));
+                            const float hornR = 0.45f * (sawAt(v.phase[2], d1) + 0.85f * pulseAt(v.phase[0], d0, 0.35f) + 0.6f * sawAt(v.phase[3], d2));
+                            signal = hornL;
+                            signalR = hornR;
+                            stereo = true;
+                        }
+                    }
+                    else if (mode == Acid303)
+                    {
+                        // Roland TB-303 Acid Bassline: legato slide, saw<->303 square morph, diode-ladder filter below
+                        const float slideRate = 1.f / (rate * (0.004f + std::clamp((ratio - 0.5f) / 7.5f, 0.f, 1.f) * 0.075f));
+                        if (acidFreq <= 0.f) acidFreq = step;
+                        acidFreq += std::min(1.f, slideRate) * (step - acidFreq);
+                        const float d = std::min(.45f, acidFreq);
+                        v.phase[0] = wrap(v.phase[0] + d);
+                        const float rawSaw = sawAt(v.phase[0], d);
+                        // TB-303 square is derived by waveshaping the saw into an asymmetric hollow pulse
+                        const float rawSq = pulseAt(v.phase[0], d, 0.44f) * (0.75f + 0.25f * rawSaw);
+                        const float oscMix = rawSaw * (1.f - character) + rawSq * character;
+                        const float accentBoost = v.velocity >= 0.82f ? 1.38f : 1.0f;
+                        acidAccent = std::max(acidAccent, v.velocity >= 0.82f ? 1.f : 0.f);
+                        acidEnv = std::max(acidEnv, v.contour * (0.55f + 0.45f * v.snap));
+                        signal = 0.92f * oscMix * accentBoost;
+                    }
+                    else if (mode == ReeseHoover)
+                    {
+                        // UK Bass / Jungle / DnB / Rave / Amapiano powerhouse (4 modes via character)
+                        if (character < 0.25f)
+                        {
+                            // Classic Neuro / Jungle Reese: stereo detuned saws + phase beating + mono sub
+                            const float det = 0.006f + 0.018f * depth;
+                            const float d0 = std::min(.45f, step * (1.f - det));
+                            const float d1 = std::min(.45f, step * (1.f + det));
+                            const float d2 = std::min(.45f, step * (1.f - 0.45f * det));
+                            const float d3 = std::min(.45f, step * (1.f + 0.45f * det));
+                            const float dSub = step * 0.5f;
+                            v.phase[0] = wrap(v.phase[0] + d0);
+                            v.phase[1] = wrap(v.phase[1] + d1);
+                            v.phase[2] = wrap(v.phase[2] + d2);
+                            v.phase[3] = wrap(v.phase[3] + d3);
+                            v.phase[4] = wrap(v.phase[4] + dSub);
+                            const float subSine = 0.55f * sine(v.phase[4]);
+                            const float sL = 0.42f * (sawAt(v.phase[0], d0) + 0.8f * sawAt(v.phase[2], d2));
+                            const float sR = 0.42f * (sawAt(v.phase[1], d1) + 0.8f * sawAt(v.phase[3], d3));
+                            signal = std::tanh((sL + subSine) * (1.3f + 0.9f * depth));
+                            signalR = std::tanh((sR + subSine) * (1.3f + 0.9f * depth));
+                            stereo = true;
+                        }
+                        else if (character < 0.50f)
+                        {
+                            // Alpha Juno Hoover / Mentasm: pitch-enveloped swooping PWM saw-pulse chorus
+                            v.phase[5] = wrap(v.phase[5] + (3.2f + 3.5f * depth) / rate);
+                            const float pitchSwoop = std::exp2(0.45f * depth * v.snap - 0.18f * depth * (1.f - v.contour));
+                            const float pw = 0.5f + 0.38f * sine(v.phase[5]);
+                            const float d0 = std::min(.45f, step * pitchSwoop);
+                            const float d1 = std::min(.45f, step * pitchSwoop * 1.009f);
+                            const float d2 = std::min(.45f, step * pitchSwoop * 0.991f);
+                            const float dSub = std::min(.45f, step * pitchSwoop * 0.5f);
+                            v.phase[0] = wrap(v.phase[0] + d0);
+                            v.phase[1] = wrap(v.phase[1] + d1);
+                            v.phase[2] = wrap(v.phase[2] + d2);
+                            v.phase[3] = wrap(v.phase[3] + dSub);
+                            const float a = sawAt(v.phase[0], d0) + 0.8f * pulseAt(v.phase[1], d1, pw);
+                            const float b = sawAt(v.phase[2], d2) + 0.8f * pulseAt(v.phase[0], d0, 1.f - pw);
+                            const float subSq = 0.65f * pulseAt(v.phase[3], dSub, 0.5f);
+                            signal = 0.42f * (a + subSq);
+                            signalR = 0.42f * (b + subSq);
+                            stereo = true;
+                        }
+                        else if (character < 0.75f)
+                        {
+                            // 90s Rave / Dub Techno Parallel Chord Stab (minor 7th / 9th from a single note!)
+                            static constexpr float chordMul[5] { 1.0f, 1.189207f, 1.498307f, 1.781797f, 2.244924f };
+                            float cL = 0, cR = 0;
+                            const int tones = depth > 0.55f ? 5 : 4;
+                            for (int c = 0; c < tones; ++c)
+                            {
+                                const float det = 1.f + (c % 2 ? 0.0025f : -0.0025f) * (1.f + depth);
+                                const float dc = std::min(.45f, step * chordMul[c] * det);
+                                v.phase[(size_t) c] = wrap(v.phase[(size_t) c] + dc);
+                                const float w = 0.65f * sawAt(v.phase[(size_t) c], dc) + 0.45f * pulseAt(v.phase[(size_t) c], dc, 0.35f);
+                                cL += w * (c % 2 == 0 ? 0.34f : 0.22f);
+                                cR += w * (c % 2 == 1 ? 0.34f : 0.22f);
+                            }
+                            signal = cL;
+                            signalR = cR;
+                            stereo = true;
+                        }
+                        else
+                        {
+                            // 808 Sub Glide & South African Amapiano Log Drum (woody FM knock + pitch drop!)
+                            const bool logDrum = character >= 0.88f;
+                            const float dropSemis = logDrum ? (1.4f + 1.2f * depth) : (0.85f + 0.9f * depth);
+                            const float d = std::min(.45f, step * std::exp2(dropSemis * v.snap * v.snap));
+                            v.phase[0] = wrap(v.phase[0] + d);
+                            float core = sine(v.phase[0]);
+                            if (logDrum)
+                            {
+                                // Signature woody hollow FM mallet knock on the attack
+                                const float dKnock = std::min(.45f, d * 2.42f);
+                                v.phase[1] = wrap(v.phase[1] + dKnock);
+                                const float knock = sine(v.phase[0] + (1.4f + 1.6f * depth) * v.snap * sine(v.phase[1]));
+                                core = 0.65f * core + 0.65f * knock * (0.25f + 0.75f * v.snap);
+                            }
+                            const float drive = 1.2f + 2.2f * depth;
+                            signal = std::tanh(core * drive) * 0.98f;
+                        }
+                    }
+                    else if (mode == ChipLofi)
+                    {
+                        // Chiptune / Grime Eski / Lo-Fi Dusty Tape Keys / Reggae Bubble Organ
+                        if (character < 0.25f)
+                        {
+                            // NES / Game Boy Pulse + fast 3-note chip arpeggio + 4-bit triangle sub
+                            v.phase[5] = wrap(v.phase[5] + (14.f + ratio * 3.f) / rate);
+                            static constexpr float arpMul[3] { 1.0f, 1.189207f, 1.498307f };
+                            const float mul = depth > 0.38f ? arpMul[(int) (v.phase[5] * 3.f) % 3] : 1.0f;
+                            const float d = std::min(.45f, step * mul);
+                            const float dSub = std::min(.45f, step * 0.5f);
+                            v.phase[0] = wrap(v.phase[0] + d);
+                            v.phase[1] = wrap(v.phase[1] + dSub);
+                            const float duty = character < 0.12f ? 0.125f : 0.25f;
+                            const float triRaw = 4.f * std::abs(v.phase[1] - 0.5f) - 1.f;
+                            const float tri4bit = std::round(triRaw * 7.f) / 7.f;
+                            signal = 0.62f * pulseAt(v.phase[0], d, duty) + 0.42f * tri4bit;
+                        }
+                        else if (character < 0.50f)
+                        {
+                            // Grime Eski / Icy Square Pluck: razor-sharp cold square + brittle metallic overtone
+                            const float d0 = step;
+                            const float d1 = std::min(.45f, step * 2.996f);
+                            v.phase[0] = wrap(v.phase[0] + d0);
+                            v.phase[1] = wrap(v.phase[1] + d1);
+                            const float ice = pulseAt(v.phase[0], d0, 0.32f) * (0.4f + 0.6f * v.snap)
+                                            + 0.45f * depth * sine(v.phase[1]) * v.snap;
+                            signal = 0.85f * ice;
+                        }
+                        else if (character < 0.75f)
+                        {
+                            // Lo-Fi Dusty Tape Keys: warm Rhodes harmonics + tape wow/flutter + vinyl hiss
+                            v.phase[5] = wrap(v.phase[5] + 0.65f / rate);
+                            v.phase[6] = wrap(v.phase[6] + 4.3f / rate);
+                            const float wow = 1.f + (0.0045f * depth) * (0.7f * sine(v.phase[5]) + 0.3f * sine(v.phase[6]));
+                            const float d0 = std::min(.45f, step * wow);
+                            const float d1 = std::min(.45f, step * 2.f * wow);
+                            const float d2 = std::min(.45f, step * 3.f * wow);
+                            const float d3 = std::min(.45f, step * 7.f * wow);
+                            v.phase[0] = wrap(v.phase[0] + d0);
+                            v.phase[1] = wrap(v.phase[1] + d1);
+                            v.phase[2] = wrap(v.phase[2] + d2);
+                            v.phase[3] = wrap(v.phase[3] + d3);
+                            const float keys = 0.72f * sine(v.phase[0]) + 0.28f * sine(v.phase[1])
+                                             + 0.14f * sine(v.phase[2]) * v.contour + 0.16f * sine(v.phase[3]) * v.snap;
+                            const float dust = (random() * 2.f - 1.f) * 0.012f * depth;
+                            signal = std::tanh((keys + dust) * 1.25f);
+                            signalR = std::tanh((keys - dust * 0.7f + 0.06f * sine(v.phase[1] + 0.2f)) * 1.25f);
+                            stereo = true;
+                        }
+                        else
+                        {
+                            // Reggae Bubble / Hammond Drawbar Organ + stereo Leslie rotary modulation
+                            v.phase[5] = wrap(v.phase[5] + (0.8f + ratio * 0.85f) / rate);
+                            const float leslie = sine(v.phase[5]);
+                            const float d0 = std::min(.45f, step * 0.5f);   // 16'
+                            const float d1 = step;                           // 8'
+                            const float d2 = std::min(.45f, step * 1.5f);   // 5-1/3'
+                            const float d3 = std::min(.45f, step * 2.0f);   // 4'
+                            const float d4 = std::min(.45f, step * 3.0f);   // 2-2/3' perc
+                            v.phase[0] = wrap(v.phase[0] + d0);
+                            v.phase[1] = wrap(v.phase[1] + d1);
+                            v.phase[2] = wrap(v.phase[2] + d2);
+                            v.phase[3] = wrap(v.phase[3] + d3);
+                            v.phase[4] = wrap(v.phase[4] + d4);
+                            const float org = 0.42f * sine(v.phase[0]) + 0.52f * sine(v.phase[1])
+                                            + 0.24f * depth * sine(v.phase[2]) + 0.30f * sine(v.phase[3])
+                                            + 0.26f * v.snap * sine(v.phase[4]);
+                            const float rotL = 1.f + 0.24f * depth * leslie;
+                            const float rotR = 1.f - 0.24f * depth * leslie;
+                            signal = std::tanh(org * 1.15f) * rotL;
+                            signalR = std::tanh(org * 1.15f) * rotR;
+                            stereo = true;
+                        }
+                    }
+                    else if (mode == Vocal)
+                    {
+                        // Klatt-style 3-Formant Vocal Generator (Chops, Dream Choir, Funk Talkbox, SAM Speech)
+                        // Glottal pulse + vibrato + breathy aspiration; 3-formant vocal tract runs on the summed bus below.
+                        v.phase[5] = wrap(v.phase[5] + (character < 0.50f ? 5.3f : 4.2f) / rate);
+                        const float vibDepth = character >= 0.75f ? 0.002f : (0.006f + 0.012f * depth) * v.swell;
+                        const float vib = 1.f + vibDepth * sine(v.phase[5]);
+                        const float d0 = std::min(.45f, step * vib);
+                        const float breath = (random() * 2.f - 1.f) * (character < 0.50f ? 0.12f : 0.06f);
+                        if (character < 0.25f)
+                        {
+                            // Stutter House / UKG / Liquid Vocal Chops: bright glottal source + formant glide per note
+                            v.phase[0] = wrap(v.phase[0] + d0);
+                            v.phase[1] = wrap(v.phase[1] + std::min(.45f, d0 * 1.003f));
+                            const float glottal = 0.65f * sawAt(v.phase[0], d0) + 0.45f * pulseAt(v.phase[1], d0, 0.28f);
+                            const float noteVowel = (float) ((v.key % 7) + (v.velocity > 0.75f ? 2 : 0)) * 0.75f + (1.f - v.contour) * 1.2f * depth;
+                            voxVowel = noteVowel;
+                            voxShift = 0.85f + 0.55f * std::clamp((ratio - 0.5f) / 3.5f, 0.f, 1.f);
+                            signal = glottal + breath;
+                            signalR = 0.65f * sawAt(v.phase[1], d0) + 0.45f * pulseAt(v.phase[0], d0, 0.34f) - breath * 0.6f;
+                            stereo = true;
+                        }
+                        else if (character < 0.50f)
+                        {
+                            // Cathedral / Dream Choir: wide stereo 3-voice detuned vocal ensemble ("Ooh -> Aah")
+                            const float d1 = std::min(.45f, d0 * (1.f - 0.0045f * (1.f + depth)));
+                            const float d2 = std::min(.45f, d0 * (1.f + 0.0045f * (1.f + depth)));
+                            v.phase[0] = wrap(v.phase[0] + d0);
+                            v.phase[1] = wrap(v.phase[1] + d1);
+                            v.phase[2] = wrap(v.phase[2] + d2);
+                            const float gC = sawAt(v.phase[0], d0);
+                            const float gL = 0.55f * gC + 0.65f * sawAt(v.phase[1], d1) + breath;
+                            const float gR = 0.55f * gC + 0.65f * sawAt(v.phase[2], d2) - breath;
+                            voxVowel = 4.2f - 2.6f * depth * v.swell; // morphs UW ("oo") -> AA ("ah")
+                            voxShift = 0.78f + 0.42f * std::clamp((ratio - 0.5f) / 3.5f, 0.f, 1.f);
+                            signal = gL * 0.75f;
+                            signalR = gR * 0.75f;
+                            stereo = true;
+                        }
+                        else if (character < 0.75f)
+                        {
+                            // Roger Troutman / Daft Punk Funk Talkbox: bold sawtooth sweeping "OO -> AA -> EE"
+                            v.phase[0] = wrap(v.phase[0] + d0);
+                            v.phase[1] = wrap(v.phase[1] + std::min(.45f, d0 * 0.5f));
+                            const float talk = 0.85f * sawAt(v.phase[0], d0) + 0.35f * pulseAt(v.phase[1], d0 * 0.5f, 0.5f);
+                            voxVowel = 3.8f * (1.f - v.contour) + 0.4f + 2.2f * depth * v.snap;
+                            voxShift = 0.82f + 0.45f * std::clamp((ratio - 0.5f) / 3.5f, 0.f, 1.f);
+                            signal = std::tanh(talk * 1.4f) + breath * 0.5f;
+                        }
+                        else
+                        {
+                            // SAM / Retro 8-Bit Robot Speech: quantized pulse glottis + phoneme syllable stepper
+                            v.phase[0] = wrap(v.phase[0] + d0);
+                            v.phase[2] = wrap(v.phase[2] + (3.5f + ratio * 1.8f) / rate);
+                            const float raw = pulseAt(v.phase[0], d0, 0.22f) + 0.35f * sawAt(v.phase[0], d0);
+                            const float bit = std::round(raw * 7.f) / 7.f;
+                            voxVowel = std::floor(v.phase[2] * 5.f + (float) (v.key % 5));
+                            voxShift = 0.75f + 0.50f * depth;
+                            signal = bit + breath * 0.4f;
+                        }
+                    }
                     else signal = 0;
                     const float gain = v.velocity * v.level * env;
                     sum += signal * gain;
@@ -414,20 +716,92 @@ namespace PocketFM
                     v.snap *= snapDrop;
                     v.swell = std::min(1.f, v.swell + swellRise);
                 }
-                const float f = mode == Wub ? base * (1 - depth * .48f * (1 - wave))
-                              : (mode == FM && depth >= 0.001f) ? std::min(.78f, base * (0.58f + 0.85f * peakDyn))
-                              : (mode == SuperSaw || mode == PhatPulse) ? std::min(.76f, base * (0.78f + 0.42f * peakDyn))
-                              : base;
-                low += f * band;
-                band += f * (sum - low - damping * band);
-                lowR += f * bandR;
-                bandR += f * (sumR - lowR - damping * bandR);
-                float outL = mode == Wub ? 2.4f * low / (1 + std::abs(low))
-                           : (mode == FM && depth >= 0.001f) ? 1.35f * low / (1 + 0.25f * std::abs(low))
-                           : low;
-                float outR = mode == Wub ? 2.4f * lowR / (1 + std::abs(lowR))
-                           : (mode == FM && depth >= 0.001f) ? 1.35f * lowR / (1 + 0.25f * std::abs(lowR))
-                           : lowR;
+                float outL = 0, outR = 0;
+                if (mode == Acid303)
+                {
+                    // Resonant 4-stage diode-ladder filter with asymmetric feedback soft-clipping
+                    const float envSweep = (0.2f + 3.2f * depth * acidEnv) * (1.f + 0.65f * acidAccent);
+                    const float fc = std::min(0.42f, (90.f * std::exp2(5.6f * cutoff) * (1.f + envSweep)) / rate);
+                    const float k = std::min(3.85f, (0.35f + 3.35f * resonance) * (1.f + 0.16f * acidAccent));
+                    const float fb = std::tanh(acidS[3] * 1.35f);
+                    float x = std::tanh((sum - k * fb) * 1.25f);
+                    for (int st = 0; st < 4; ++st)
+                    {
+                        acidS[st] += fc * (x - acidS[st]);
+                        x = acidS[st];
+                    }
+                    outL = outR = std::tanh(x * 1.95f) * 1.15f;
+                    acidEnv *= drop;
+                    acidAccent *= snapDrop;
+                }
+                else if (mode == Vocal)
+                {
+                    // Klatt 3-formant parallel vocal tract filterbank (AA, AE, EH, IY, OW, UW)
+                    static constexpr float kF[6][3] {
+                        { 730.f, 1090.f, 2440.f }, // AA ("ah")
+                        { 660.f, 1720.f, 2410.f }, // AE ("a")
+                        { 530.f, 1840.f, 2480.f }, // EH ("eh")
+                        { 270.f, 2290.f, 3010.f }, // IY ("ee")
+                        { 570.f,  840.f, 2410.f }, // OW ("oh")
+                        { 300.f,  870.f, 2240.f }, // UW ("oo")
+                    };
+                    static constexpr float kG[3] { 1.0f, 0.62f, 0.28f };
+                    const float pos = std::fmod(std::max(0.f, voxVowel + cutoff * 5.f), 6.f);
+                    const int i0 = ((int) pos) % 6, i1 = (i0 + 1) % 6;
+                    const float frac = pos - std::floor(pos);
+                    const float dampV = std::clamp(0.24f - 0.16f * resonance, 0.06f, 0.28f);
+                    float vL = 0, vR = 0;
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        const float hz = (kF[i0][k] + frac * (kF[i1][k] - kF[i0][k])) * voxShift;
+                        const float fL = std::min(0.68f, 6.283185f * hz / rate);
+                        const float fR = std::min(0.68f, 6.283185f * hz * (k == 1 ? 1.035f : 0.985f) / rate);
+                        voxLowL[k] += fL * voxBandL[k];
+                        voxBandL[k] += fL * (sum - voxLowL[k] - dampV * voxBandL[k]);
+                        voxLowR[k] += fR * voxBandR[k];
+                        voxBandR[k] += fR * (sumR - voxLowR[k] - dampV * voxBandR[k]);
+                        vL += voxBandL[k] * kG[k];
+                        vR += voxBandR[k] * kG[k];
+                    }
+                    outL = std::tanh(vL * 1.45f) * 1.1f;
+                    outR = std::tanh(vR * 1.45f) * 1.1f;
+                }
+                else
+                {
+                    const float f = mode == Wub ? base * (1 - depth * .48f * (1 - wave))
+                                  : (mode == FM && depth >= 0.001f) ? std::min(.78f, base * (0.58f + 0.85f * peakDyn))
+                                  : (mode == SuperSaw || mode == PhatPulse || mode == ReeseHoover) ? std::min(.76f, base * (0.78f + 0.42f * peakDyn))
+                                  : base;
+                    low += f * band;
+                    band += f * (sum - low - damping * band);
+                    lowR += f * bandR;
+                    bandR += f * (sumR - lowR - damping * bandR);
+                    outL = mode == Wub ? 2.4f * low / (1 + std::abs(low))
+                         : (mode == FM && depth >= 0.001f) ? 1.35f * low / (1 + 0.25f * std::abs(low))
+                         : mode == ReeseHoover ? 1.55f * low / (1 + 0.30f * std::abs(low))
+                         : low;
+                    outR = mode == Wub ? 2.4f * lowR / (1 + std::abs(lowR))
+                         : (mode == FM && depth >= 0.001f) ? 1.35f * lowR / (1 + 0.25f * std::abs(lowR))
+                         : mode == ReeseHoover ? 1.55f * lowR / (1 + 0.30f * std::abs(lowR))
+                         : lowR;
+                }
+                if (mode == DubSiren)
+                {
+                    // Built-in BPM-synced ping-pong dub tape echo with analog LP darkening
+                    const float beatSec = 60.f / std::max(60.f, bpm);
+                    const int tapL = std::clamp((int) (beatSec * 0.75f * rate), 1024, kDubDelay - 2);
+                    const int tapR = std::clamp((int) (beatSec * 0.50f * rate), 1024, kDubDelay - 2);
+                    const float dL = dubL[(size_t) ((dubWrite - tapL + kDubDelay) & (kDubDelay - 1))];
+                    const float dR = dubR[(size_t) ((dubWrite - tapR + kDubDelay) & (kDubDelay - 1))];
+                    dubLpL += 0.18f * (dL - dubLpL);
+                    dubLpR += 0.18f * (dR - dubLpR);
+                    const float fb = 0.48f + 0.24f * std::clamp(depth, 0.f, 1.f);
+                    dubL[(size_t) dubWrite] = std::tanh(outL + fb * dubLpR);
+                    dubR[(size_t) dubWrite] = std::tanh(outR + fb * dubLpL);
+                    dubWrite = (dubWrite + 1) & (kDubDelay - 1);
+                    outL = outL * 0.78f + dubLpL * 0.68f;
+                    outR = outR * 0.78f + dubLpR * 0.68f;
+                }
                 if (mode == StringMachine)
                 {
                     // Three delays swept by a slow and a fast LFO, a third of a cycle apart.

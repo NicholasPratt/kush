@@ -24,6 +24,7 @@ namespace Kush
         static constexpr int kPages = 6;
         static const char* nameOf(Page);
 
+        void showLibrary();
         void button(Button, bool down);
         /** Call at the screen's rate: held buttons repeat, sticks move, recordings land. */
         void tick(double seconds, const Sticks&);
@@ -39,10 +40,29 @@ namespace Kush
         juce::String partOctaveLabel() const;
         int cursorStep() const { return step; }
         int cursorPitch() const { return isDrums() ? kFirstDrumNote + drumRow : pitches[(size_t) currentTrack]; }
+        /** Steps, zoomed out: every bar of the pattern at once, moving from note to note to find and fix wrong ones. */
+        bool isOverview() const { return overview && currentPage == Page::Steps && !isLooper(); }
+        void toggleOverview();
+        /** How many bars All bars draws side by side. */
+        static int barsPerLine(int bars) { return bars <= 16 ? juce::jmin(4, bars) : 8; }
+        /** Goes to a bar, and to its first note if it has one. */
+        void selectBar(int bar);
+        const Note* selectedNote() const { return pattern().covering(step, cursorPitch()); }
+        void selectNote(const Note&);
+        bool isOutOfKey(int pitch) const { return !isDrums() && !session.getGroove().sceneKey(session.getScene()).contains(pitch); }
         // Jam page: eight pads, on the D-pad and the face buttons
         static constexpr std::array<Button, 8> kJamButtons { Button::Left, Button::Down, Button::Up, Button::Right,
                                                              Button::X, Button::A, Button::Y, Button::B };
         int jamPitch(int pad) const;
+        /** Each track remembers its own. On drums, 1 is the kit's other eight pads. */
+        int jamOctave() const { return jamOctaves[(size_t) currentTrack]; }
+        void shiftJamOctave(int by);
+        /** How the loop is playing a pad: 1 as its note starts, fading to a half as it ends, or 0. A note
+            outside the pads' octave shows on the pad of the same name, with how many octaves away it is. */
+        struct PadGlow { float level = 0; int octaves = 0; };
+        std::array<PadGlow, 8> jamGlow() const;
+        /** Notes played into this track's pattern that aren't written yet: still held, or only just let go. */
+        std::vector<Note> notesBeingRecorded(int scene) const;
         bool isJamPadDown(int pad) const { return jamHeld[(size_t) pad] >= 0; }
         void midiNote(int pitch, int velocity);
         void releaseMidi();
@@ -129,7 +149,7 @@ namespace Kush
         int loopRow() const { return loopCursor; }
         /** Shows the looper screen for the selected track in one scene. B leaves it. */
         void openLooper(int scene);
-        juce::String menuTitle() const { return pickLevel > 0 ? (pickLevel == 1 ? juce::String("Choose an instrument") : pickLevel == 2 ? pickKind + (pickKind == "Looper" ? "  /  Rigs" : "  /  Engines") : pickLevel == 3 ? pickEngine + (pickKind == "Looper" ? "  /  Presets" : "  /  Types") : pickEngine + "  /  " + pickType) : noteMenu ? "Note  /  Step " + juce::String(step + 1) : trackMenu && !slicing ? session.mixer(currentTrack).name + (isLooper() ? "  /  Looper  /  Scene " + juce::String(targetScene() + 1) : juce::String("  /  Track options")) : sceneMenu ? "Scene " + juce::String(sceneColumn + 1) : typing ? "YouTube   /   Enter video ID" : slicing ? "Break slicer" : choosingSong ? "Open a song" : juce::String(nameOf(currentPage)) + "  /  " + session.mixer(currentTrack).name + "  /  Scene " + juce::String(targetScene() + 1); }
+        juce::String menuTitle() const { if (library) return libraryTitle(); return pickLevel > 0 ? (pickLevel == 1 ? juce::String("Choose an instrument") : pickLevel == 2 ? pickKind + (pickKind == "Looper" ? "  /  Rigs" : "  /  Engines") : pickLevel == 3 ? pickEngine + (pickKind == "Looper" ? "  /  Presets" : "  /  Types") : pickEngine + "  /  " + pickType) : noteMenu ? "Note  /  Step " + juce::String(step + 1) : trackMenu && !slicing ? session.mixer(currentTrack).name + (isLooper() ? "  /  Looper  /  Scene " + juce::String(targetScene() + 1) : juce::String("  /  Track options")) : sceneMenu ? "Scene " + juce::String(sceneColumn + 1) : typing ? "YouTube   /   Enter video ID" : slicing ? "Break slicer" : choosingSong ? "Open a song" : juce::String(nameOf(currentPage)) + "  /  " + session.mixer(currentTrack).name + "  /  Scene " + juce::String(targetScene() + 1); }
 
         struct Hint { Button button; juce::String text; };
         std::vector<Hint> hints();
@@ -149,7 +169,10 @@ namespace Kush
 
     private:
         friend class CouchView;
-        bool browsing = false, onePart = false, wasPlaying = false, wasSong = false;
+        enum class GrooveScope { OneTrack, FullScene, FullSong };
+        bool browsing = false, wasPlaying = false, wasSong = false;
+        GrooveScope grooveScope = GrooveScope::FullScene;
+        double savedBpm = 130.0;
         int preset = 0;
         Scene candidate;
         void openGrooves();
@@ -168,6 +191,9 @@ namespace Kush
         void changeTrack(int by);
         void pressScenes(Button);
         void pressSteps(Button);
+        void pressOverview(Button);
+        void moveInOverview(int dx, int dy);
+        void removeSelected();
         void pressSound(Button);
         void pressMix(Button);
         void pressAuto(Button);
@@ -194,7 +220,8 @@ namespace Kush
         Session& session;
         juce::Random random;
         Page currentPage = Page::Scenes;
-        int currentTrack = 0, sceneColumn = 0, step = 0, drumRow = 0, macroRow = 0, octave = 0;
+        int currentTrack = 0, sceneColumn = 0, step = 0, drumRow = 0, macroRow = 0;
+        std::array<int, kTracks> jamOctaves {};
         std::array<int, kTracks> pitches {};
         bool header = false, voices = false, copiedDrums = false, lengthMoved = false;
         bool mixRack = false, mixPanned = false, mixArmedRack = false;
@@ -260,7 +287,7 @@ namespace Kush
         std::vector<Take> takes;
         std::array<int, 8> jamHeld;   // the pitch each pad is playing, or -1
         int jamTrack = 0;
-        bool recording = false, octaveMoved = false;
+        bool recording = false, octaveMoved = false, overview = false, barMoved = false;
 
         Breaks cuts;
         VideoImport video;
@@ -278,6 +305,13 @@ namespace Kush
         MenuTab menuTab = MenuTab::Music;
         bool showingTabs() const { return menuOpen && !noteMenu && !trackMenu && !sceneMenu && !typing && !slicing && !choosingSong && !browsing; }
         int menuCursor = 0;
+        bool library = false, profiles = false, archived = false;
+        int profileCount = 0, libraryRow = 0;
+        juce::File selectedSong;
+        juce::String libraryTitle() const;
+        void refreshLibrary();
+        void libraryBack();
+        std::vector<MenuItem> libraryItems();
         std::vector<juce::File> songs;
         juce::String messageText;
         double messageLeft = 0, unsavedFor = 0, checkpointIn = 5;

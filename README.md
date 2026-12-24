@@ -12,7 +12,7 @@ type, automatic saving and optional mouse controls. In the spirit of Music 2000 
 Kush opens with a silent, looping light show inspired by [Acid Warp](https://eyecandyarchive.com/Acidwarp/).
 The sky follows your computer’s local clock. The neon city fades into a mushroom forest from
 6 to 8 am and returns from 5 to 7 pm, even if you leave the animation running all day.
-Press **Y** or click **Full screen** to expand the light show. Press **A** or click the landscape to enter Scenes. **F11** toggles fullscreen anywhere.
+Press **Y** or click **Full screen** to expand the light show. Press **A** or click the landscape to open the composition library. **F11** toggles fullscreen anywhere.
 
 
 Kush is a fork of [Hachi Studio](https://github.com/NicholasPratt/hachi-studio) and uses its audio
@@ -47,7 +47,7 @@ one and they all control the same session.
 | LB / RB | Previous / next track |
 | D-pad or left stick | Move |
 | Right stick | The track's filter: up and down opens and closes it, across adds resonance |
-| Click left / right stick | Undo / redo (on Scenes, Jam and drum tracks in Mix the right stick has its own job) |
+| Click left / right stick | Undo / redo (on Scenes, Steps, Jam and drum tracks in Mix the right stick has its own job) |
 
 The bottom of the screen always shows what the other buttons do.
 
@@ -60,8 +60,13 @@ The bottom of the screen always shows what the other buttons do.
 - **Steps** writes patterns. On drums, hold **A** and move to paint hits. On melodic tracks Wizard Mode shows the notes in key and Goblin Mode shows all semitones.
   To edit, hold **A** and move across to stretch a note, or up and down to change it. In Wizard Mode, **X** steps through
   normal, accent and quiet. **Y** rolls a new pattern that suits the track.
+  Click the right stick for **All bars**: the whole pattern at once with the playhead, and notes outside the key in red.
+  The left stick (or a click) goes from bar to bar, left and right on the D-pad from note to note, up and down move one along the key, **X** grabs the note you just heard,
+  **Y** finds the next off-key note, and **B** removes it.
 - **Jam** turns the D-pad and face buttons into eight pads, always in key. Click the right stick to
-  record into the pattern as it loops. The left stick changes octave, or reaches the other drum pads.
+  record into the pattern as it loops. The strip under the pads shows the loop's notes, with new ones in red
+  as you play them, and pads light up as the loop plays their notes. The left stick changes octave (eight
+  positions, remembered for each track), or reaches the other drum pads.
 - **Sound** picks from over 1,500 sounds and shapes them, with dirt, echo, reverb and **Duck**, which
   pumps the track against the kick. Synths also have **Pump**, which dips the sound on every beat
   without needing a kick. **Pump rate** sets one beat, half a beat or two beats.
@@ -250,7 +255,9 @@ velocity you play. Drums use MIDI notes 48–63. Select Off to disconnect.
 In the menu, **Play** switches between looping one scene and playing the whole song. **Feel the kick**
 rumbles the controller on every kick drum.
 
-Songs name and save themselves, in `Documents/Kush Songs`. Exports go to `Music/Kush`.
+Choose **Switch or add profile** to create a numbered player or switch libraries. Scroll with the D-pad or mouse wheel. Select a composition to open, duplicate or archive it. **View archive** lets you restore songs. Choose **New composition** to start in Scenes. Return with **Back ? Song ? Profiles and compositions**.
+
+Songs name and save themselves in `Documents/Kush Songs` for Default or `Documents/Kush Profiles/Player N` for other players. Exports go to `Music/Kush`.
 
 **No controller?** Arrows move; A, B, X, Y are themselves; Q / W are LB / RB; 1 / 2 are LT / RT; Space is
 Start; Esc is Back; U and R click the sticks; I J K L is the right stick.

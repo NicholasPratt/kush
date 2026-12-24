@@ -35,6 +35,60 @@ namespace Kush
             all.push_back({ "Kits", "Rave Kit", DrumSampler::xmlTypeName, { pad(1, "Tune", 1.0f), pad(1, "Tone", 0.3f), pad(1, "Level", 2.0f), pad(3, "Tune", 2.0f), pad(3, "Level", -6.0f), pad(4, "Tune", 2.0f), pad(4, "Level", -5.0f), pad(6, "Tone", 0.3f) }, true });
             all.push_back({ "Kits", "Straight Electronic Kit", DrumSampler::xmlTypeName, {}, true });
             all.push_back({ "Kits", "Acoustic Kit", DrumSampler::xmlTypeName, {}, true, true });
+            // Genre-authentic tuned & shaped drum kits
+            all.push_back({ "Kits", "Sound System Dub Kit", DrumSampler::xmlTypeName, {
+                pad(1, "Tune", -3.0f), pad(1, "Tone", -0.35f), pad(1, "Level", 2.0f),
+                pad(2, "Tune", 1.5f), pad(2, "Decay", 0.55f), pad(2, "Tone", 0.25f),
+                pad(3, "Decay", 0.35f), pad(3, "Level", -7.0f), pad(4, "Level", -7.0f),
+                pad(5, "Tune", 2.0f), pad(5, "Level", 2.0f), pad(16, "Level", -3.0f)
+            }, true, true });
+            all.push_back({ "Kits", "808 Sub Kit", DrumSampler::xmlTypeName, {
+                pad(1, "Tune", -5.0f), pad(1, "Decay", 1.0f), pad(1, "Tone", -0.35f), pad(1, "Level", 2.5f),
+                pad(2, "Tune", 1.0f), pad(2, "Decay", 0.45f), pad(3, "Tune", 3.0f), pad(3, "Decay", 0.3f), pad(3, "Level", -5.5f),
+                pad(4, "Tune", 2.0f), pad(4, "Level", -5.0f), pad(6, "Tune", 1.0f), pad(6, "Level", 1.5f),
+                pad(13, "Tune", 2.0f), pad(13, "Level", 2.0f)
+            }, true });
+            all.push_back({ "Kits", "909 Club Kit", DrumSampler::xmlTypeName, {
+                pad(1, "Tune", 0.5f), pad(1, "Tone", 0.2f), pad(1, "Decay", 0.65f), pad(1, "Level", 2.0f),
+                pad(2, "Tune", 2.0f), pad(2, "Tone", 0.25f), pad(3, "Tune", 1.0f), pad(3, "Level", -5.5f),
+                pad(4, "Tune", 1.5f), pad(4, "Decay", 0.72f), pad(4, "Level", -4.5f), pad(6, "Level", 1.0f), pad(11, "Level", -3.5f)
+            }, true });
+            all.push_back({ "Kits", "Boom Bap Dusty Kit", DrumSampler::xmlTypeName, {
+                pad(1, "Tune", -3.5f), pad(1, "Tone", -0.45f), pad(1, "Distortion", 0.25f), pad(1, "Level", 2.0f),
+                pad(2, "Tune", -2.0f), pad(2, "Tone", -0.25f), pad(2, "Distortion", 0.22f), pad(2, "Level", 1.5f),
+                pad(3, "Tune", -2.5f), pad(3, "Tone", -0.4f), pad(3, "Decay", 0.35f), pad(3, "Level", -6.5f),
+                pad(4, "Tune", -2.0f), pad(4, "Tone", -0.35f), pad(4, "Level", -7.0f)
+            }, true, true });
+            all.push_back({ "Kits", "Jungle Break Kit", DrumSampler::xmlTypeName, {
+                pad(1, "Tune", 3.5f), pad(1, "Decay", 0.42f), pad(1, "Tone", 0.15f), pad(1, "Level", 1.5f),
+                pad(2, "Tune", 4.5f), pad(2, "Decay", 0.45f), pad(2, "Tone", 0.35f), pad(2, "Distortion", 0.20f), pad(2, "Level", 2.0f),
+                pad(3, "Tune", 3.0f), pad(3, "Decay", 0.32f), pad(3, "Level", -5.0f), pad(4, "Tune", 3.0f), pad(4, "Level", -5.0f),
+                pad(11, "Tune", 2.5f), pad(11, "Level", -4.0f), pad(14, "Tune", 5.0f), pad(14, "Decay", 0.35f)
+            }, true, true });
+            all.push_back({ "Kits", "Gabber Overdrive Kit", DrumSampler::xmlTypeName, {
+                pad(1, "Tune", 1.0f), pad(1, "Decay", 0.88f), pad(1, "Tone", 0.45f), pad(1, "Distortion", 0.85f), pad(1, "Level", 2.5f),
+                pad(2, "Distortion", 0.45f), pad(3, "Tune", 2.5f), pad(3, "Level", -5.0f), pad(4, "Tune", 2.5f), pad(4, "Level", -4.5f),
+                pad(6, "Distortion", 0.35f), pad(6, "Level", 1.5f)
+            }, true });
+            all.push_back({ "Kits", "Afro Perc Kit", DrumSampler::xmlTypeName, {
+                pad(1, "Tune", -2.0f), pad(1, "Tone", -0.25f), pad(1, "Level", 1.5f),
+                pad(3, "Decay", 0.35f), pad(3, "Level", -6.0f), pad(5, "Tune", 3.0f), pad(5, "Level", 2.0f),
+                pad(7, "Tune", 2.0f), pad(7, "Level", 1.5f), pad(8, "Tune", 3.0f), pad(8, "Level", 1.5f),
+                pad(9, "Tune", 4.0f), pad(9, "Level", 1.5f), pad(16, "Level", 1.0f)
+            }, true, true });
+            all.push_back({ "Kits", "Digital Dancehall Kit", DrumSampler::xmlTypeName, {
+                pad(1, "Tune", -1.5f), pad(1, "Decay", 0.65f), pad(1, "Level", 2.0f),
+                pad(2, "Tune", 3.0f), pad(2, "Decay", 0.48f), pad(2, "Tone", 0.35f), pad(2, "Level", 2.0f),
+                pad(3, "Tune", 2.0f), pad(3, "Decay", 0.28f), pad(3, "Level", -6.0f),
+                pad(5, "Tune", 4.0f), pad(5, "Level", 2.0f), pad(13, "Tune", 3.0f), pad(13, "Level", 1.0f)
+            }, true });
+            // 6 Built-in Vintage 16-Slice Breaks (room-glued, bus-compressed, tempo-locked Akai S950 style!)
+            all.push_back({ "Sliced Breaks", "Amen Break",          DrumSampler::xmlTypeName, {}, true, true, 1 });
+            all.push_back({ "Sliced Breaks", "Think Break",         DrumSampler::xmlTypeName, {}, true, true, 2 });
+            all.push_back({ "Sliced Breaks", "Apache Break",        DrumSampler::xmlTypeName, {}, true, true, 3 });
+            all.push_back({ "Sliced Breaks", "Funky Drummer Break", DrumSampler::xmlTypeName, {}, true, true, 4 });
+            all.push_back({ "Sliced Breaks", "Tech Break",          DrumSampler::xmlTypeName, {}, true, true, 5 });
+            all.push_back({ "Sliced Breaks", "Hot Pants Break",     DrumSampler::xmlTypeName, {}, true, true, 6 });
 
             const auto kit = [&](const juce::String& name, float pitch, float decay, float sweep, float metal)
             {
@@ -391,6 +445,88 @@ namespace Kush
             for (int i = 0; i < banks.size(); ++i)
                 all.push_back({ "Sampled", banks[i], KeySampler::xmlTypeName, { { "soundBank", (float) (i + 1) } } });
 
+            // Dedicated genre-authentic synth engine banks: Dub Siren (8), Acid 303 (9), Reese & Hoover (10), Chip & Lo-Fi (11)
+            struct PocketBank
+            {
+                int mode;
+                const char* category;
+                const char* name;
+                float character, ratio, depth, cutoff, resonance, attack, decay, sustain, release, volume;
+            };
+            constexpr PocketBank genreSynths[] {
+                // --- DUB SIREN (Mode 8) ---
+                { 8, "Dub Siren", "King Tubby Dub Siren",  .10f, 2.2f, .78f, .64f, .36f, .00f, .55f, .78f, .35f, -5.f },
+                { 8, "Dub Siren", "Jah Shaka Alarm",       .16f, 4.8f, .90f, .72f, .44f, .00f, .45f, .82f, .30f, -5.f },
+                { 8, "Dub Siren", "Lickshot Laser Siren",  .34f, 3.2f, .86f, .78f, .42f, .00f, .32f, .18f, .28f, -5.f },
+                { 8, "Dub Siren", "Dancehall Zapper",      .42f, 5.5f, .92f, .84f, .48f, .00f, .24f, .12f, .22f, -5.f },
+                { 8, "Dub Siren", "Space Echo Wailer",     .60f, 1.4f, .82f, .58f, .30f, .02f, .70f, .85f, .55f, -5.f },
+                { 8, "Dub Siren", "Tubby Spring Wailer",   .68f, 0.9f, .74f, .52f, .28f, .04f, .80f, .88f, .62f, -5.f },
+                { 8, "Dub Siren", "Sound System Airhorn",  .84f, 3.6f, .62f, .76f, .24f, .00f, .42f, .80f, .24f, -6.f },
+                { 8, "Dub Siren", "Rave Klaxon Siren",     .92f, 6.2f, .76f, .82f, .32f, .00f, .38f, .75f, .22f, -6.f },
+                { 8, "Dub Siren", "Steppers Dub Alarm",    .12f, 3.4f, .84f, .66f, .40f, .00f, .40f, .65f, .32f, -5.f },
+                { 8, "Dub Siren", "Kingston Siren Echo",   .56f, 1.8f, .88f, .60f, .34f, .01f, .62f, .80f, .50f, -5.f },
+
+                // --- ACID 303 (Mode 9) ---
+                { 9, "Acid 303", "Acid 303 Squelch",       .08f, 2.4f, .86f, .32f, .82f, .00f, .26f, .12f, .08f, -2.f },
+                { 9, "Acid 303", "TB-303 Hollow Square",   .92f, 2.2f, .82f, .30f, .78f, .00f, .28f, .16f, .08f, -2.f },
+                { 9, "Acid 303", "Goa 303 Spiral",         .15f, 3.0f, .92f, .44f, .88f, .00f, .22f, .18f, .10f, -3.f },
+                { 9, "Acid 303", "Acid Techno Scream",     .04f, 1.8f, .95f, .48f, .92f, .00f, .24f, .22f, .09f, -3.f },
+                { 9, "Acid 303", "Liquid 303 Bubble",      .45f, 2.8f, .76f, .36f, .72f, .00f, .30f, .14f, .10f, -2.f },
+                { 9, "Acid 303", "Psy Acid Zap",           .20f, 1.5f, .90f, .40f, .85f, .00f, .16f, .06f, .06f, -2.f },
+                { 9, "Acid 303", "New Beat Acid Chug",     .65f, 2.0f, .72f, .24f, .74f, .00f, .32f, .28f, .10f, -2.f },
+                { 9, "Acid 303", "Big Beat Acid Riff",     .00f, 2.6f, .88f, .42f, .80f, .00f, .28f, .25f, .10f, -2.f },
+                { 9, "Acid 303", "303 Sub Slide",          .85f, 4.2f, .58f, .22f, .56f, .00f, .36f, .40f, .12f, -1.f },
+                { 9, "Acid 303", "Electro 303 Funk",       .75f, 1.6f, .80f, .38f, .68f, .00f, .20f, .12f, .07f, -2.f },
+
+                // --- REESE & HOOVER (Mode 10) ---
+                { 10, "Bass",  "Neuro Reese",              .12f, 2.0f, .84f, .56f, .34f, .01f, .42f, .82f, .16f, -3.f },
+                { 10, "Bass",  "Jungle Classic Reese",     .08f, 2.0f, .68f, .42f, .22f, .02f, .48f, .86f, .18f, -2.f },
+                { 10, "Bass",  "Techstep Growl Reese",     .18f, 2.0f, .92f, .62f, .42f, .01f, .38f, .80f, .14f, -3.f },
+                { 10, "Bass",  "Liquid Warm Reese",        .06f, 2.0f, .52f, .36f, .16f, .03f, .55f, .88f, .22f, -2.f },
+                { 10, "Leads", "Mentasm Hoover",           .36f, 2.0f, .82f, .74f, .26f, .01f, .46f, .76f, .20f, -4.f },
+                { 10, "Leads", "Gabber Screaming Hoover",  .42f, 2.0f, .94f, .84f, .36f, .00f, .40f, .82f, .16f, -4.f },
+                { 10, "Stabs", "Rave Chord Stab",          .60f, 2.0f, .78f, .74f, .22f, .00f, .22f, .08f, .16f, -4.f },
+                { 10, "Stabs", "Dub Techno Chord",         .56f, 2.0f, .64f, .44f, .36f, .00f, .28f, .04f, .24f, -4.f },
+                { 10, "Stabs", "UKG Chord Stab",           .66f, 2.0f, .68f, .62f, .18f, .00f, .18f, .06f, .14f, -4.f },
+                { 10, "Bass",  "808 Glide Sub",            .80f, 2.0f, .54f, .44f, .10f, .00f, .62f, .72f, .22f, -1.f },
+                { 10, "Bass",  "808 Distorted Knock",      .82f, 2.0f, .88f, .58f, .18f, .00f, .52f, .64f, .18f, -2.f },
+                { 10, "Bass",  "Amapiano Log Drum Pro",    .94f, 2.0f, .78f, .56f, .22f, .00f, .24f, .08f, .12f, -1.f },
+                { 10, "Bass",  "Dub Sub Pressure",         .78f, 2.0f, .26f, .32f, .06f, .00f, .68f, .82f, .24f, -1.f },
+                { 10, "Bass",  "Miami 808 Boom",           .81f, 2.0f, .64f, .46f, .12f, .00f, .74f, .76f, .26f, -1.f },
+
+                // --- CHIP & LO-FI (Mode 11) ---
+                { 11, "Leads",  "NES Pulse Arp",           .16f, 3.2f, .74f, .88f, .10f, .00f, .34f, .68f, .10f, -4.f },
+                { 11, "Leads",  "Game Boy 25% Lead",       .20f, 2.0f, .22f, .86f, .08f, .00f, .38f, .72f, .10f, -4.f },
+                { 11, "Bass",   "8-Bit Square Bass",       .08f, 1.5f, .18f, .68f, .12f, .00f, .28f, .54f, .08f, -3.f },
+                { 11, "Plucks", "Eski Grime Pluck",        .36f, 2.0f, .78f, .86f, .24f, .00f, .15f, .02f, .10f, -3.f },
+                { 11, "Leads",  "Grime Ice Square",        .42f, 2.0f, .64f, .82f, .20f, .00f, .26f, .36f, .12f, -3.f },
+                { 11, "Keys",   "Lo-Fi Tape Keys",         .60f, 2.0f, .62f, .62f, .08f, .01f, .54f, .34f, .40f, -3.f },
+                { 11, "Keys",   "Dusty Vinyl Rhodes",      .66f, 2.0f, .78f, .56f, .10f, .01f, .58f, .38f, .44f, -3.f },
+                { 11, "Keys",   "Vaporwave Tape EP",       .70f, 2.0f, .92f, .58f, .12f, .03f, .66f, .48f, .56f, -3.f },
+                { 11, "Organs", "Reggae Bubble Organ",     .86f, 2.4f, .66f, .72f, .12f, .00f, .22f, .58f, .14f, -3.f },
+                { 11, "Organs", "Gospel House Organ",      .90f, 5.2f, .84f, .80f, .14f, .00f, .34f, .74f, .18f, -3.f },
+                { 11, "Organs", "Kwaito Organ",            .82f, 1.6f, .52f, .62f, .10f, .00f, .26f, .50f, .14f, -3.f },
+                { 11, "Organs", "Roots Skank Organ",       .88f, 2.8f, .72f, .74f, .16f, .00f, .14f, .08f, .10f, -3.f },
+
+                // --- VOCAL SYNTH (Mode 12: Klatt 3-Formant Chops, Choir, Talkbox, SAM Robot) ---
+                { 12, "Vocal Synth", "Stutter Vocal Chops",   .10f, 2.6f, .68f, .42f, .55f, .00f, .26f, .22f, .14f, -2.f },
+                { 12, "Vocal Synth", "UKG Pitched Vox",       .16f, 3.2f, .74f, .54f, .60f, .00f, .22f, .18f, .12f, -2.f },
+                { 12, "Vocal Synth", "Jersey Club Vox Chop",  .20f, 3.6f, .82f, .60f, .64f, .00f, .16f, .08f, .08f, -2.f },
+                { 12, "Vocal Synth", "Cathedral Dream Choir", .34f, 1.8f, .72f, .36f, .48f, .42f, .76f, .86f, .68f, -3.f },
+                { 12, "Vocal Synth", "Angelic Trance Choir",  .42f, 2.5f, .80f, .52f, .54f, .32f, .72f, .84f, .64f, -3.f },
+                { 12, "Vocal Synth", "Dark Burial Vox",       .14f, 1.3f, .62f, .28f, .52f, .06f, .48f, .42f, .46f, -2.f },
+                { 12, "Vocal Synth", "Zapp Funk Talkbox",     .60f, 2.0f, .84f, .46f, .66f, .01f, .36f, .58f, .16f, -2.f },
+                { 12, "Vocal Synth", "French Robot Talkbox",  .68f, 2.4f, .90f, .58f, .72f, .00f, .30f, .52f, .14f, -2.f },
+                { 12, "Vocal Synth", "SAM 8-Bit Speech",      .84f, 2.2f, .72f, .48f, .68f, .00f, .32f, .56f, .12f, -2.f },
+                { 12, "Vocal Synth", "Kraftwerk Robot Vox",   .92f, 1.6f, .66f, .40f, .62f, .00f, .38f, .64f, .16f, -2.f },
+            };
+            for (const auto& s : genreSynths)
+                all.push_back({ s.category, s.name, AnalogSynth::xmlTypeName,
+                    { { "pocketMode", (float) s.mode }, { "character", s.character }, { "fmRatio", s.ratio },
+                      { "envAmount", s.depth }, { "cutoff", s.cutoff }, { "resonance", s.resonance },
+                      { "attack", s.attack }, { "decay", s.decay }, { "sustain", s.sustain },
+                      { "release", s.release }, { "volume", s.volume } } });
+
             for (auto& p : kPatches)
                 synth(p.category, p.name, { { "saw", (float) p.saw }, { "pulse", (float) p.pulse }, { "sub", (float) p.sub }, { "cutoff", (float) p.cutoff }, { "resonance", (float) p.resonance },
                                             { "envAmount", (float) p.envelope }, { "attack", (float) p.attack }, { "decay", (float) p.decay }, { "sustain", (float) p.sustain }, { "release", (float) p.release },
@@ -398,7 +534,7 @@ namespace Kush
                                             { "glide", (float) p.glide }, { "noise", (float) p.noise } });
 
             // Bring each type together in one bank, whichever engine plays it. Drums keep their order.
-            static const juce::StringArray order { "Techno", "Pumping", "Bass", "Leads", "Stabs", "Plucks", "Bells", "Keys", "Pads", "Strings",
+            static const juce::StringArray order { "Techno", "Acid 303", "Dub Siren", "Vocal Synth", "Pumping", "Bass", "Leads", "Stabs", "Plucks", "Bells", "Keys", "Pads", "Strings",
                                                    "Brass", "Organs", "Sequences", "Textures", "Wub Bass", "Sampled" };
             const auto rank = [](const Sound& s) { return s.drums ? -1 : order.contains(s.category) ? order.indexOf(s.category) : order.size(); };
             std::stable_sort(all.begin(), all.end(), [&](const Sound& a, const Sound& b) { return rank(a) < rank(b); });
@@ -448,18 +584,23 @@ namespace Kush
 
     juce::String engineOf(const Sound& sound)
     {
-        if (sound.drums) return sound.category == "Pulse 16" ? "Pulse 16" : sound.category == "Break slicer" ? "Slicer" : "Drum Kit";
+        if (sound.drums)
+            return sound.builtInBreak > 0 ? "Sliced Breaks"
+                 : sound.category == "Pulse 16" ? "Pulse 16"
+                 : sound.category == "Break slicer" ? "Slicer" : "Drum Kit";
         if (sound.instrument == KeySampler::xmlTypeName) return "Sampler";
-        static const char* names[] { "Analog", "Classic FM", "Pocket Strings", "Wub", "Super Saw", "Phat Pulse", "String Machine", "Karplus" };
+        static const char* names[] { "Analog", "Classic FM", "Pocket Strings", "Wub", "Super Saw", "Phat Pulse", "String Machine", "Karplus",
+                                     "Dub Siren", "Acid 303", "Reese & Hoover", "Chip & Lo-Fi", "Vocal Synth" };
         for (auto& [id, value] : sound.controls)
             if (id == "pocketMode")
-                return names[juce::jlimit(0, 7, juce::roundToInt(value))];
+                return names[juce::jlimit(0, 12, juce::roundToInt(value))];
         return names[0];
     }
 
     juce::StringArray enginesFor(bool drums)
     {
-        static const juce::StringArray order { "Drum Kit", "Pulse 16", "Classic FM", "Super Saw", "Phat Pulse", "String Machine", "Karplus",
+        static const juce::StringArray order { "Drum Kit", "Sliced Breaks", "Pulse 16", "Classic FM", "Dub Siren", "Acid 303", "Reese & Hoover",
+                                               "Chip & Lo-Fi", "Vocal Synth", "Super Saw", "Phat Pulse", "String Machine", "Karplus",
                                                "Analog", "Pocket Strings", "Wub", "Sampler" };
         juce::StringArray result;
         for (auto& engine : order)

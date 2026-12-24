@@ -289,7 +289,7 @@ namespace Kush
                     auto& p = bank < 0 ? s.patterns[(size_t) t] : s.parked[bank].first;
                     auto& octave = bank < 0 ? s.octaves[(size_t) t] : s.parked[bank].second;
                     if (bank >= 0 || !g.tracks[(size_t) t].drums)
-                        octave = juce::jlimit(-2, 2, (int) saved["octaves"]);
+                        octave = juce::jlimit(-kMaxPartOctave, kMaxPartOctave, (int) saved["octaves"]);
                     p.steps = validSteps(saved["steps"]);
                     for (auto& text : juce::StringArray::fromTokens(saved["notes"].toString(), " ", ""))
                         if (const auto v = juce::StringArray::fromTokens(text, ":", ""); v.size() == 4)

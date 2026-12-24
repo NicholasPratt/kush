@@ -121,6 +121,8 @@ namespace Kush
             return sound.startsWith("Break ") ? "Chopped break" : sound;
         }
 
+        constexpr float kJamPad = 112, kJamReach = 116;   // the Jam pads' size, and how far they are from their thumb
+
         juce::String pitchName(const Couch& couch, int pitch)
         {
             if (couch.isBreak()) return "Slice " + juce::String(1 + pitch - kFirstDrumNote);
@@ -152,7 +154,7 @@ namespace Kush
                 const Area jamArea = page.withTrimmedTop(60);
                 const juce::Point<float> middles[2] { { jamArea.getX() + 290, jamArea.getCentreY() }, { jamArea.getRight() - 290, jamArea.getCentreY() } };
                 const juce::Point<float> offsets[8] { { -1, 0 }, { 0, 1 }, { 0, -1 }, { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 }, { 1, 0 } };
-                const auto c = middles[pad / 4] + offsets[pad] * 132.0f;
+                const auto c = middles[pad / 4] + offsets[pad] * kJamReach;
                 fx.spawnRipple(c, colourOf(couch.track()), 130.0f, 0.65f);
                 fx.spawnPuff(c, colourOf(couch.track()), leaf, 5, 58.0f);
             }
@@ -319,7 +321,7 @@ namespace Kush
         {
             if (down && b == Button::Y && couch.onToggleFullScreen)
                 couch.onToggleFullScreen();
-            else if (down) title.reset();
+            else if (down) { title.reset(); couch.showLibrary(); }
             return;
         }
         couch.button(b, down);
@@ -486,7 +488,7 @@ namespace Kush
         {
             if (fullScreenButton.contains(point) && couch.onToggleFullScreen)
                 couch.onToggleFullScreen();
-            else title.reset();
+            else { title.reset(); couch.showLibrary(); }
             repaint();
             return;
         }
@@ -540,7 +542,9 @@ namespace Kush
             }
         }
         else if (couch.page() == Couch::Page::Jam)
-            couch.octave = juce::jlimit(-2, 2, couch.octave + by);
+            couch.shiftJamOctave(by);
+        else if (couch.isOverview())
+            couch.move(-by, 0);
         else if (couch.page() == Couch::Page::Sound)
             couch.move(by, 0);
         else couch.move(0, by);
@@ -581,6 +585,17 @@ namespace Kush
         }
 
         paintThemeBackdrop(g, couch.theme(), spec, kBack, kText, kLeaf, reactor, intensity, kWidth, kHeight);
+
+        if (couch.library)
+        {
+            text(g, "KUSH    /    LIBRARY", { 0, 16, kWidth, 66 }, 34, kText, juce::Justification::centred, true);
+            paintMenu(g);
+            const auto status = couch.message();
+            text(g, status.isEmpty() ? "Up / Down   Scroll       A   Select       B   Back       LT / RT   Jump" : status,
+                 { 0, 650, kWidth, 56 }, 22, kLeaf, juce::Justification::centred, true);
+            paintStickPointer(g);
+            return;
+        }
 
         // A transport strip with four groups of four lamps + subtle live waveform horizon.
         const int lamp = session.isPlaying() ? (int) std::fmod(session.getStep(), 16.) : -1;
@@ -1063,60 +1078,148 @@ namespace Kush
         const int genre = couch.preset / Library::variations, family = genre / Library::perFamily;
         const int variant = couch.preset % Library::variations;
         const auto& style = Library::style(couch.preset);
-        auto list = area.removeFromLeft(368);
-        area.removeFromLeft(20);
+        const auto& kit = Library::kit(couch.preset);
+        const auto& famInfo = Library::familyTree[family];
+        const auto& libSpec = kThemeSpecs[(size_t) juce::jlimit(0, (int) kThemeSpecs.size() - 1, couch.theme())];
+        const auto prism = juce::Colour(libSpec.prism);
+
+        // Top Lineage Family Tree Ribbon: click any root/branch node to jump lineages directly!
+        auto treeBar = area.removeFromTop(34);
+        area.removeFromTop(8);
+        g.setColour(kPanel);
+        g.fillRoundedRectangle(treeBar, 10);
+        const float nodeW = treeBar.getWidth() / (float) Library::familyCount;
+        // Draw connecting genealogy backbone line behind nodes
+        g.setColour(kLeaf.withAlpha(0.28f));
+        g.drawHorizontalLine(juce::roundToInt(treeBar.getCentreY()), treeBar.getX() + 14.f, treeBar.getRight() - 14.f);
+        for (int f = 0; f < Library::familyCount; ++f)
+        {
+            const Area node(treeBar.getX() + (float) f * nodeW, treeBar.getY(), nodeW, treeBar.getHeight());
+            const bool active = f == family;
+            const bool isParent = famInfo.parent == f;
+            const bool isChild = Library::familyTree[f].parent == family;
+            const auto pill = node.reduced(2.f, 4.f);
+            g.setColour(active ? kLeaf : isParent ? prism.withAlpha(0.32f) : isChild ? kLeaf.withAlpha(0.20f) : kCell.withAlpha(0.75f));
+            g.fillRoundedRectangle(pill, 6.f);
+            const auto shortLabel = juce::String(Library::families[f]).upToFirstOccurrenceOf(" ", false, false);
+            text(g, shortLabel, pill, 12.5f, active ? kBack : (isParent || isChild ? kText : kDim), juce::Justification::centred, active);
+            targets.push_back({ pill, [this, f, variant](Point, bool)
+            {
+                couch.selectGroove(f * Library::perFamily * Library::variations + variant);
+            } });
+        }
+
+        auto list = area.removeFromLeft(396);
+        area.removeFromLeft(18);
         g.setColour(kPanel);
         g.fillRoundedRectangle(list, 15);
         g.fillRoundedRectangle(area, 15);
-        const auto& libSpec = kThemeSpecs[(size_t) juce::jlimit(0, (int) kThemeSpecs.size() - 1, couch.theme())];
-        ModeGraphics::paintGlintingBorder(g, list, 15.0f, couch.isWizard(), kLeaf, juce::Colour(libSpec.prism),
+        ModeGraphics::paintGlintingBorder(g, list, 15.0f, couch.isWizard(), kLeaf, prism,
                                           reactor.clock, couch.visualIntensity(), reactor.kickPulse, 1.6f, 0.19f);
-        ModeGraphics::paintGlintingBorder(g, area, 15.0f, couch.isWizard(), kLeaf, juce::Colour(libSpec.prism),
+        ModeGraphics::paintGlintingBorder(g, area, 15.0f, couch.isWizard(), kLeaf, prism,
                                           reactor.clock, couch.visualIntensity(), reactor.kickPulse, 1.6f, 0.67f);
-        auto head = list.removeFromTop(75).reduced(13, 0);
+
+        // Left Panel: Visual Lineage Family Tree (Parent Root -> Trunk -> 8 Branched Genres)
+        auto head = list.removeFromTop(52).reduced(12, 4);
         paintButton(g, Button::LB, head.getX(), head.getCentreY());
         paintButton(g, Button::RB, head.getRight() - 39, head.getCentreY());
-        text(g, Library::families[family], head.reduced(47, 0), 22, kLeaf, juce::Justification::centred, true);
+        text(g, famInfo.name, head.reduced(44, 0), 20, kLeaf, juce::Justification::centred, true);
+
+        // Parent lineage clickable ancestor bar
+        auto lineageRow = list.removeFromTop(26).reduced(14, 0);
+        if (famInfo.parent >= 0)
+        {
+            g.setColour(prism.withAlpha(0.18f));
+            g.fillRoundedRectangle(lineageRow, 6.f);
+            text(g, "^ Evolved from: " + juce::String(Library::families[famInfo.parent]), lineageRow.reduced(8, 0), 13.5f, prism, juce::Justification::centredLeft, true);
+            targets.push_back({ lineageRow, [this, p = famInfo.parent, variant](Point, bool)
+            {
+                couch.selectGroove(p * Library::perFamily * Library::variations + variant);
+            } });
+        }
+        else
+        {
+            text(g, famInfo.ancestry, lineageRow.reduced(4, 0), 12.5f, kDim, juce::Justification::centredLeft);
+        }
+
+        // Draw vertical glowing trunk & curved/angled branch connectors into each of the 8 genres
+        const float trunkX = list.getX() + 20.f;
+        const float trunkTop = list.getY() + 8.f;
+        const float rowH = 44.f;
+        const float trunkBot = trunkTop + rowH * (float) (Library::perFamily - 1) + rowH * 0.5f;
+        g.setColour(kLeaf.withAlpha(0.35f));
+        g.drawLine(trunkX, trunkTop - 6.f, trunkX, trunkBot, 2.2f);
+        g.setColour(kLeaf);
+        g.fillEllipse(trunkX - 4.f, trunkTop - 10.f, 8.f, 8.f);
+
         for (int i = 0; i < Library::perFamily; ++i)
         {
             const int index = family * Library::perFamily + i;
             const auto& rowStyle = Library::style(index * Library::variations);
-            const auto row = list.removeFromTop(50).reduced(10, 2);
+            const auto fullRow = list.removeFromTop(rowH);
+            const auto row = fullRow.withTrimmedLeft(32.f).reduced(8, 3);
             const bool here = index == genre;
-            g.setColour(here ? kLeaf : kCell.withAlpha(.45f));
+            const float cy = row.getCentreY();
+            // Branch connector from vertical trunk into this genre node
+            g.setColour(here ? kLeaf : kLeaf.withAlpha(0.35f));
+            g.drawLine(trunkX, cy, row.getX() - 2.f, cy, here ? 2.6f : 1.5f);
+            g.fillEllipse(trunkX - (here ? 4.5f : 3.f), cy - (here ? 4.5f : 3.f), here ? 9.f : 6.f, here ? 9.f : 6.f);
+
+            g.setColour(here ? kLeaf : kCell.withAlpha(.48f));
             g.fillRoundedRectangle(row, 8);
-            text(g, rowStyle.name, row.reduced(13, 0).withTrimmedRight(53), 21, here ? kBack : kText, juce::Justification::centredLeft, true);
-            text(g, juce::String(rowStyle.bpm), row.reduced(13, 0), 18, here ? kBack : kDim, juce::Justification::centredRight);
+            // Iconic engine/character badge pill (AMEN, SIREN, 303, VOX, LOG, 808, REESE...)
+            const auto bpmBox = row.withLeft(row.getRight() - 44.f).reduced(4, 0);
+            const auto badgeBox = row.withLeft(row.getRight() - 98.f).withWidth(52.f).reduced(1, 8);
+            g.setColour(here ? kBack.withAlpha(0.22f) : prism.withAlpha(0.20f));
+            g.fillRoundedRectangle(badgeBox, 5.f);
+            text(g, rowStyle.badge, badgeBox, 11.5f, here ? kBack : prism, juce::Justification::centred, true);
+            text(g, rowStyle.name, row.reduced(10, 0).withTrimmedRight(102), 18.5f, here ? kBack : kText, juce::Justification::centredLeft, true);
+            text(g, juce::String(rowStyle.bpm), bpmBox, 16, here ? kBack : kDim, juce::Justification::centredRight);
             targets.push_back({ row, [this, index, variant](Point, bool) { couch.selectGroove(index * Library::variations + variant); } });
         }
-        text(g, "Up / Down    /    " + juce::String(Library::size) + " grooves", list, 18, kDim, juce::Justification::centred);
+        text(g, "Lineage " + juce::String(family + 1) + "/" + juce::String(Library::familyCount)
+                + "   /   " + juce::String(Library::styleCount) + " genres   /   " + juce::String(Library::size) + " grooves",
+             list, 14.5f, kDim, juce::Justification::centred);
 
-        area = area.reduced(22, 15);
-        auto top = area.removeFromTop(36);
-        text(g, juce::String(style.name) + "    /    " + juce::String(style.bpm) + (session.getScene() == 0 ? " BPM on apply" : " BPM suggested"), top, 21, kLeaf, juce::Justification::centredLeft, true);
-        text(g, "Scene " + juce::String(session.getScene() + 1) + "   /   " + sectionNames[(size_t) couch.candidate.section], top, 20, kDim, juce::Justification::centredRight);
-        auto selector = area.removeFromTop(64).reduced(0, 5);
+        // Right Panel: Accurate BPM Preview, Scale, Signature Sound Palette, Step Preview & Full-Song Loader
+        area = area.reduced(20, 12);
+        auto top = area.removeFromTop(32);
+        const auto scaleName = juce::String(Scales::rootNames[(size_t) style.root]) + " " + Scales::all[(size_t) style.scale].name;
+        text(g, juce::String(style.name) + "   /   " + juce::String(style.bpm) + " BPM   /   " + scaleName,
+             top.withTrimmedRight(170), 20, kLeaf, juce::Justification::centredLeft, true);
+        text(g, couch.grooveScope == Couch::GrooveScope::FullSong ? juce::String("8-Scene Song")
+                : "Scene " + juce::String(session.getScene() + 1) + " / " + sectionNames[(size_t) couch.candidate.section],
+             top, 17, prism, juce::Justification::centredRight, true);
+
+        auto selector = area.removeFromTop(54).reduced(0, 4);
         for (int by : { -1, 1 })
         {
-            const auto box = by < 0 ? selector.removeFromLeft(54) : selector.removeFromRight(54);
+            const auto box = by < 0 ? selector.removeFromLeft(50) : selector.removeFromRight(50);
             g.setColour(kCell);
             g.fillRoundedRectangle(box, 10);
             Icons::chevron(g, box, by > 0, kText, 3.0f);
             buttonTarget(box, by < 0 ? Button::Left : Button::Right);
         }
         text(g, Library::name(couch.preset) + "    " + juce::String(variant + 1) + " / " + juce::String(Library::variations),
-             selector, 32, kText, juce::Justification::centred, true);
+             selector, 28, kText, juce::Justification::centred, true);
+
+        // Signature Genre Sound Palette Strip (shows real breaks, dub sirens, 303s, vocal chops, log drums!)
+        auto kitStrip = area.removeFromTop(26);
+        g.setColour(kBack.withAlpha(0.55f));
+        g.fillRoundedRectangle(kitStrip, 7.f);
+        const juce::String kitSummary = juce::String(kit.sounds[0]) + "  |  " + kit.sounds[2] + "  |  " + kit.sounds[4] + "  |  " + kit.sounds[5];
+        text(g, kitSummary, kitStrip.reduced(10, 0), 13.5f, kText.withAlpha(0.88f), juce::Justification::centred);
 
         const double step = session.getStep();
-        area.removeFromTop(8);
+        area.removeFromTop(6);
         for (int t = 0; t < kTracks; ++t)
         {
             const auto& p = couch.candidate.patterns[(size_t) t];
-            auto row = area.removeFromTop(37).reduced(0, 2);
-            const bool selected = !couch.onePart || couch.track() == t;
+            auto row = area.removeFromTop(33).reduced(0, 2);
+            const bool selected = couch.grooveScope != Couch::GrooveScope::OneTrack || couch.track() == t;
             const auto colour = selected ? colourOf(t) : kDim.withAlpha(.45f);
-            text(g, session.mixer(t).name, row.removeFromLeft(85), 19, colour, juce::Justification::centredLeft, true);
-            text(g, juce::String(p.steps / 16) + (p.steps == 16 ? " bar" : " bars"), row.removeFromRight(64), 16, colour, juce::Justification::centredRight);
+            text(g, session.mixer(t).name, row.removeFromLeft(82), 17.5f, colour, juce::Justification::centredLeft, true);
+            text(g, juce::String(p.steps / 16) + (p.steps == 16 ? " bar" : " bars"), row.removeFromRight(58), 15, colour, juce::Justification::centredRight);
             const float unit = row.getWidth() / 32;
             const int at = step < 0 ? -1 : (int) std::fmod(step, p.steps);
             const int start = at < 0 ? 0 : at / 32 * 32;
@@ -1133,20 +1236,31 @@ namespace Kush
                     const float y = (float) ((n.pitch - (t < 2 ? kFirstDrumNote : 0) + 24) % 12);
                     g.setColour(colour.withMultipliedAlpha((float) n.velocity / 127));
                     g.fillRoundedRectangle(row.getX() + (float) (n.step - start + off) * unit,
-                                           row.getBottom() - 8 - y * 2, (float) juce::jmin(n.length, start + shown - n.step) * unit - 2, 6, 2);
+                                           row.getBottom() - 7 - y * 1.8f, (float) juce::jmin(n.length, start + shown - n.step) * unit - 2, 5.5f, 2);
                 }
         }
-        text(g, "Left / Right changes the variation. Start listens at your song tempo.", area.removeFromTop(38), 18, kDim, juce::Justification::centred);
-        auto scope = area.removeFromLeft(350).reduced(0, 4);
-        g.setColour(kCell);
+        text(g, "Start listens at " + juce::String(style.bpm) + " BPM   /   X toggles Track, Scene or Full 8-Scene Song",
+             area.removeFromTop(30), 15.5f, kDim, juce::Justification::centred);
+        auto scope = area.removeFromLeft(340).reduced(0, 4);
+        const bool isFullSong = couch.grooveScope == Couch::GrooveScope::FullSong;
+        g.setColour(isFullSong ? prism.withAlpha(0.28f) : kCell);
         g.fillRoundedRectangle(scope, 10);
-        text(g, couch.onePart ? "Only " + session.mixer(couch.track()).name : juce::String("All eight tracks"), scope, 21, kText, juce::Justification::centred, true);
+        if (isFullSong)
+        {
+            g.setColour(prism);
+            g.drawRoundedRectangle(scope, 10, 1.5f);
+        }
+        const juce::String scopeLabel = couch.grooveScope == Couch::GrooveScope::OneTrack ? "Only " + session.mixer(couch.track()).name
+                                      : isFullSong ? juce::String("Full 8-scene song + FX")
+                                      : juce::String("All 8 tracks + genre sounds");
+        text(g, scopeLabel, scope, 19, isFullSong ? prism : kText, juce::Justification::centred, true);
         buttonTarget(scope, Button::X);
-        area = area.withTrimmedLeft(14).reduced(0, 4);
-        g.setColour(kLeaf);
+        area = area.withTrimmedLeft(12).reduced(0, 4);
+        g.setColour(isFullSong ? prism : kLeaf);
         g.fillRoundedRectangle(area, 10);
-        ModeGraphics::paintButtonSlime(g, area, couch.isWizard(), kLeaf, reactor.clock, couch.visualIntensity(), reactor.kickPulse, 12.0f, 4);
-        text(g, "Apply to scene " + juce::String(session.getScene() + 1), area, 21, kBack, juce::Justification::centred, true);
+        ModeGraphics::paintButtonSlime(g, area, couch.isWizard(), isFullSong ? prism : kLeaf, reactor.clock, couch.visualIntensity(), reactor.kickPulse, 12.0f, 4);
+        text(g, isFullSong ? juce::String("Load 8-scene song!") : "Apply to scene " + juce::String(session.getScene() + 1),
+             area, 20, kBack, juce::Justification::centred, true);
         buttonTarget(area, Button::A);
     }
 
@@ -1304,6 +1418,7 @@ namespace Kush
         const auto& groove = session.getGroove();
         const auto& p = groove.scenes[(size_t) session.getScene()].patterns[(size_t) couch.track()];
         const auto colour = colourOf(couch.track());
+        const auto trackColour = colour;
         const int page = couch.cursorStep() / kStepsPerBar, pages = p.steps / kStepsPerBar;
 
         auto top = area.removeFromTop(44);
@@ -1338,11 +1453,14 @@ namespace Kush
             {
                 const int by = right || pt.x < box.getCentreX() ? -1 : 1;
                 if (length) couch.resizePattern(by);
+                else if (couch.isOverview()) couch.selectBar((page + pages + by) % pages);
                 else couch.step = (page + pages + by) % pages * kStepsPerBar;
             } });
         };
         nav(783, "Length  " + juce::String(pages) + (pages == 1 ? " bar" : " bars"), true);
         nav(991, "Bar   " + juce::String(page + 1) + " / " + juce::String(pages), false);
+        if (couch.isOverview())
+            return paintOverview(g, area.withTrimmedTop(8), p, colour);
 
         const int columns = std::min(pages, 16);
         const int lines = (pages + columns - 1) / columns;
@@ -1393,6 +1511,12 @@ namespace Kush
                 couch.toggleMode();
                 couch.say(couch.isWizard() ? "Wizard Mode" : "Goblin Mode");
             } });
+            const Area all { stepMascot.getRight() + 12, strip.getCentreY() - 19, 142, 38 };
+            g.setColour(kPanel);
+            g.fillRoundedRectangle(all, 9);
+            paintButton(g, Button::R3, all.getX() + 6, all.getCentreY());
+            text(g, "All bars", all.withTrimmedLeft(50), 18, kLeaf, juce::Justification::centredLeft, true);
+            targets.push_back({ all, [this](Point, bool) { couch.toggleOverview(); } });
         }
         text(g, "Selected  " + juce::String(page + 1), legend.removeFromRight(116), 16, kText, juce::Justification::centredRight, true);
         if (liveBar >= 0)
@@ -1414,9 +1538,9 @@ namespace Kush
         }
         int low = 127, high = 0;
         for (const auto& n : p.notes) { low = std::min(low, n.pitch); high = std::max(high, n.pitch); }
-        g.setColour(colour);
         for (const auto& n : p.notes)
         {
+            g.setColour(couch.isOutOfKey(n.pitch) ? kRecord : colour);
             for (int at = n.step; at < n.step + n.length;)
             {
                 const int bar = at / kStepsPerBar;
@@ -1493,6 +1617,7 @@ namespace Kush
                     continue;
                 const bool sounding = playingStep >= n.step && playingStep < n.step + n.length;
                 const auto noteRect = cellAt(from, r, to - from);
+                const auto colour = couch.isOutOfKey(n.pitch) ? kRecord : trackColour;
                 if (sounding && intensity > 0.01f)
                 {
                     g.setColour(colour.withAlpha(juce::jmin(0.45f, 0.30f * intensity)));
@@ -1514,6 +1639,151 @@ namespace Kush
             g.setColour(kRecord);
             g.fillRoundedRectangle(area.getX() + left, area.getY() - 2, (area.getWidth() - left) * done, 6, 3);
         }
+    }
+
+    /** Every bar of the pattern at once, with the playhead running through. Notes outside the key are red and named. */
+    void CouchView::paintOverview(juce::Graphics& g, Area area, const Pattern& p, juce::Colour colour)
+    {
+        const auto pos = session.position();
+        const double now = pos.elapsed >= 0 && pos.scene == session.getScene() ? std::fmod(pos.elapsed, (double) p.steps) : -1.0;
+        const auto* selected = couch.selectedNote();
+        const auto sounding = [now](const Note& n) { return now >= n.step && now < n.step + n.length; };
+
+        auto foot = area.removeFromBottom(46).withTrimmedTop(8);
+        const Area close { foot.getX(), foot.getY(), 142, 38 };
+        g.setColour(kPanel);
+        g.fillRoundedRectangle(close, 9);
+        paintButton(g, Button::R3, close.getX() + 6, close.getCentreY());
+        text(g, "Close up", close.withTrimmedLeft(50), 18, kLeaf, juce::Justification::centredLeft, true);
+        targets.push_back({ close, [this](Point, bool) { couch.toggleOverview(); } });
+        Icons::thumbstick(g, { foot.getX() + 154, foot.getY() + 5, 28, 28 }, false, kDim, kLeaf);
+        text(g, "Bar", foot.withTrimmedLeft(188).withWidth(40), 18, kText);
+        const auto name = [&](const Note& n) { return pitchName(couch, n.pitch) + (couch.isOutOfKey(n.pitch) ? "  off-key" : ""); };
+        if (selected != nullptr)
+            text(g, name(*selected) + "   bar " + juce::String(selected->step / kStepsPerBar + 1) + ", step " + juce::String(selected->step % kStepsPerBar + 1),
+                 foot.withTrimmedLeft(248).withWidth(330), 18, couch.isOutOfKey(selected->pitch) ? kRecord : kText, juce::Justification::centredLeft, true);
+        juce::StringArray heard;
+        int wrong = 0;
+        for (const auto& n : p.notes)
+        {
+            if (sounding(n) && heard.size() < 4) heard.add(pitchName(couch, n.pitch));
+            if (couch.isOutOfKey(n.pitch)) ++wrong;
+        }
+        if (now >= 0)
+            text(g, "Playing   " + heard.joinIntoString("  "), foot.withTrimmedLeft(590).withWidth(370), 18, kLeaf, juce::Justification::centredLeft, true);
+        if (!couch.isDrums())
+            text(g, wrong == 0 ? juce::String("All in key") : juce::String(wrong) + " off-key", foot, 18, wrong == 0 ? kDim : kRecord, juce::Justification::centredRight, true);
+
+        const int bars = p.steps / kStepsPerBar;
+        const int perLine = Couch::barsPerLine(bars);
+        const int lines = (bars + perLine - 1) / perLine, lineSteps = perLine * kStepsPerBar;
+        const float lineH = area.getHeight() / (float) lines, unit = area.getWidth() / (float) lineSteps;
+
+        // The pitches used and one either side, and at least an octave.
+        int low = 127, high = 0;
+        for (const auto& n : p.notes) { low = juce::jmin(low, n.pitch); high = juce::jmax(high, n.pitch); }
+        if (couch.isDrums()) { low = kFirstDrumNote; high = kFirstDrumNote + kDrumRows - 1; }
+        else if (p.notes.empty()) { low = juce::jmin(115, couch.cursorPitch()); high = low + 12; }
+        else
+        {
+            low = juce::jmax(0, low - 1);
+            high = juce::jmin(127, high + 1);
+            if (high - low < 12) { low = juce::jlimit(0, 115, (low + high) / 2 - 6); high = low + 12; }
+        }
+        const int range = high - low + 1;
+
+        for (int line = 0; line < lines; ++line)
+        {
+            const auto box = Area(area.getX(), area.getY() + (float) line * lineH, area.getWidth(), lineH).reduced(0, 3);
+            const float rowH = box.getHeight() / (float) range;
+            const int first = line * lineSteps, last = juce::jmin(first + lineSteps, p.steps);
+            const auto rowY = [&](int pitch) { return box.getY() + (float) (high - pitch) * rowH; };
+            for (int bar = first / kStepsPerBar; bar < last / kStepsPerBar; ++bar)
+            {
+                const auto cell = Area(box.getX() + (float) (bar * kStepsPerBar - first) * unit, box.getY(), unit * kStepsPerBar, box.getHeight()).reduced(1.5f, 0);
+                const bool live = now >= 0 && (int) now / kStepsPerBar == bar;
+                g.setColour(live ? kPanel.interpolatedWith(kLeaf, 0.14f) : kPanel);
+                g.fillRoundedRectangle(cell, 5);
+                g.setColour(kCell.withAlpha(0.8f));
+                for (int beat = 1; beat < 4; ++beat)
+                    g.fillRect(cell.getX() + (float) (beat * kStepsPerBeat) * unit, cell.getY(), 1.0f, cell.getHeight());
+                if (bar == couch.cursorStep() / kStepsPerBar)
+                {
+                    g.setColour(kText.withAlpha(0.75f));
+                    g.drawRoundedRectangle(cell.reduced(1), 5, 2);
+                }
+            }
+            // The key's root, to read heights against.
+            const auto width = (float) (last - first) * unit;
+            if (!couch.isDrums())
+                for (int pitch = low; pitch <= high; ++pitch)
+                    if (session.getGroove().sceneKey(session.getScene()).isRoot(pitch))
+                    {
+                        g.setColour(colour.withAlpha(0.13f));
+                        g.fillRect(box.getX(), rowY(pitch), width, rowH);
+                    }
+            for (int bar = first / kStepsPerBar; bar < last / kStepsPerBar; ++bar)
+                text(g, juce::String(bar + 1), Area(box.getX() + (float) (bar * kStepsPerBar - first) * unit + 7, box.getY() + 3, 30, 15), 13, now >= 0 && (int) now / kStepsPerBar == bar ? kLeaf : kDim, juce::Justification::centredLeft, true);
+
+            targets.push_back({ box.withWidth(width), [this, box, unit, rowH, first, high](Point pt, bool right)
+            {
+                const double at = first + (pt.x - box.getX()) / unit;
+                const int pitch = high - (int) ((pt.y - box.getY()) / rowH);
+                // The nearest note within a finger's width.
+                const Note* best = nullptr;
+                double nearest = 18.0;
+                for (const auto& n : couch.pattern().notes)
+                {
+                    const double across = juce::jmax(0.0, n.step - at, at - (n.step + n.length)) * unit;
+                    const double away = across + std::abs(n.pitch - pitch) * rowH;
+                    if (away < nearest) { nearest = away; best = &n; }
+                }
+                if (best == nullptr) return couch.selectBar((int) at / kStepsPerBar);
+                const auto note = *best;
+                couch.selectNote(note);
+                if (right) couch.removeSelected();
+                else couch.preview(note.pitch, note.velocity);
+            } });
+
+            for (const auto& n : p.notes)
+            {
+                const int from = juce::jmax(n.step, first), to = juce::jmin(n.step + n.length, last);
+                if (from >= to) continue;
+                const float tall = juce::jmax(4.0f, rowH - 1.0f);
+                const auto note = Area(box.getX() + (float) (from - first) * unit, rowY(n.pitch) + (rowH - tall) / 2, (float) (to - from) * unit, tall).reduced(1, 0);
+                const bool off = couch.isOutOfKey(n.pitch), playing = sounding(n);
+                const auto shade = off ? kRecord : colour;
+                if (playing)
+                {
+                    g.setColour((off ? kRecord : kLeaf).withAlpha(0.4f));
+                    g.fillRoundedRectangle(note.expanded(5), 7);
+                }
+                g.setColour(playing ? (off ? kRecord.brighter(0.5f) : kLeaf) : shade.withMultipliedAlpha(n.velocity > 70 ? 1.0f : 0.6f));
+                g.fillRoundedRectangle(note, juce::jmin(4.0f, tall / 2));
+                const bool chosen = selected != nullptr && selected->step == n.step && selected->pitch == n.pitch;
+                if (chosen)
+                {
+                    g.setColour(kText);
+                    g.drawRoundedRectangle(note.expanded(3), 5, 2);
+                }
+                if (off || playing || chosen)   // named above the note, or below at the top edge
+                {
+                    const float y = note.getY() - 19 < box.getY() ? note.getBottom() + 3 : note.getY() - 19;
+                    const float x = juce::jlimit(box.getX(), box.getRight() - 64, note.getCentreX() - 32);
+                    text(g, pitchName(couch, n.pitch), { x, y, 64, 16 }, 14, off ? kRecord.brighter(0.4f) : playing ? kLeaf : kText, juce::Justification::centred, true);
+                }
+            }
+            if (now >= first && now < last)
+            {
+                const float x = box.getX() + (float) (now - first) * unit;
+                g.setColour(kText.withAlpha(0.18f));
+                g.fillRect(x - 4, box.getY(), 8.0f, box.getHeight());
+                g.setColour(kText);
+                g.fillRect(x - 1.25f, box.getY() - 2, 2.5f, box.getHeight() + 4);
+            }
+        }
+        if (p.notes.empty())
+            text(g, "No notes yet", area, 22, kDim, juce::Justification::centred);
     }
 
     void CouchView::paintJam(juce::Graphics& g, Area area)
@@ -1538,14 +1808,15 @@ namespace Kush
         targets.push_back({ recBtn, [this](Point, bool) { couch.toggleRecording(); } });
 
         const Area tipArea = top.withTrimmedRight(176.0f);
+        const auto octave = (couch.jamOctave() > 0 ? "+" : "") + juce::String(couch.jamOctave());
         if (recOn)
         {
-            const auto recLabel = "Scene " + juce::String(session.getScene() + 1) + " live capture";
+            const auto recLabel = (couch.isDrums() ? juce::String() : "Octave " + octave + "   /   ") + "Scene " + juce::String(session.getScene() + 1) + " live capture";
             text(g, recLabel, tipArea, 19, kRecord, juce::Justification::centredRight, true);
         }
         else
         {
-            const juce::String tip = couch.isDrums() ? "More pads" : "Octave";
+            const juce::String tip = couch.isDrums() ? juce::String("More pads") : "Octave " + octave;
             const float tw = juce::GlyphArrangement::getStringWidth(font(20), tip);
             Icons::thumbstick(g, { tipArea.getRight() - tw - 44.0f, tipArea.getCentreY() - 14.0f, 28.0f, 28.0f }, false, kDim, kLeaf);
             text(g, tip, tipArea, 20, kDim, juce::Justification::centredRight);
@@ -1567,7 +1838,8 @@ namespace Kush
         } });
 
         // Laid out as they are on the controller: a diamond for each thumb.
-        const float size = 128, reach = 132;
+        const float size = kJamPad, reach = kJamReach;
+        const auto glow = couch.jamGlow();
         const juce::Point<float> middles[2] { { area.getX() + 290, area.getCentreY() }, { area.getRight() - 290, area.getCentreY() } };
         const juce::Point<float> offsets[8] { { -1, 0 }, { 0, 1 }, { 0, -1 }, { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 }, { 1, 0 } };
         fx.paintRipples(g, intensity);
@@ -1582,18 +1854,32 @@ namespace Kush
                 g.setColour(colour.withAlpha(juce::jmin(0.45f, 0.34f * intensity)));
                 g.fillRoundedRectangle(pad.expanded(8.0f), 36.0f);
             }
-            g.setColour(down ? colour.brighter(0.4f) : colour.withAlpha(0.22f + 0.06f * reactor.energy * intensity));
+            // The loop plays this pad's note: filled like a held pad, less so for another octave's.
+            const auto& playing = glow[(size_t) i];
+            const bool lit = !down && playing.level > 0;
+            const float strength = playing.level * (playing.octaves == 0 ? 1.0f : 0.5f);
+            if (lit)
+            {
+                g.setColour(kLeaf.withAlpha(0.30f * strength));
+                g.fillRoundedRectangle(pad.expanded(7.0f), 34.0f);
+            }
+            g.setColour(down ? colour.brighter(0.4f) : lit ? colour.withAlpha(0.25f + 0.65f * strength)
+                             : colour.withAlpha(0.22f + 0.06f * reactor.energy * intensity));
             g.fillRoundedRectangle(pad, 30);
-            g.setColour(colour);
-            g.drawRoundedRectangle(pad, 30, 3);
+            g.setColour(lit ? kLeaf : colour);
+            g.drawRoundedRectangle(pad, 30, lit ? 4.0f : 3.0f);
+            if (lit && playing.octaves != 0)
+                text(g, (playing.octaves > 0 ? "+" : "") + juce::String(playing.octaves) + " oct",
+                     pad.withHeight(24).translated(0, 8), 15, kText, juce::Justification::centred, true);
             if (intensity > 0.01f)
                 ModeGraphics::paintButtonSlime(g, pad.reduced(16.0f, 0.0f), couch.isWizard(), colour,
                                                reactor.clock, intensity, down ? 0.9f : reactor.kickPulse, down ? 13.0f : 9.0f, 2);
-            text(g, pitchName(couch, couch.jamPitch(i)), pad.reduced(8).withTrimmedBottom(34), 24, down ? kBack : kText, juce::Justification::centred, true);
+            text(g, pitchName(couch, couch.jamPitch(i)), pad.reduced(8).withTrimmedBottom(26), 24, down || (lit && strength > 0.6f) ? kBack : kText, juce::Justification::centred, true);
             const auto b = Couch::kJamButtons[(size_t) i];
             const float w = i < 4 ? 28.0f : pads.label(b).length() == 1 ? 28.0f : 60.0f;
-            paintButton(g, b, centre.x - w / 2, centre.y + 34);
+            paintButton(g, b, centre.x - w / 2, centre.y + 30);
         }
+        paintJamNotes(g, area.withTop(area.getBottom() - 56.0f), colour);
         const auto pos = session.position();
         const double step = pos.elapsed;
         const int length = session.getGroove().scenes[(size_t) pos.scene].patterns[(size_t) couch.track()].steps;
@@ -1635,6 +1921,70 @@ namespace Kush
             }
             g.setColour(lit ? kLeaf : kCell);
             g.fillEllipse(dot);
+        }
+    }
+
+    /** The loop's notes under the pads, with those being recorded growing in red as they're played. */
+    void CouchView::paintJamNotes(juce::Graphics& g, Area strip, juce::Colour colour)
+    {
+        const auto pos = session.position();
+        const auto& p = session.getGroove().scenes[(size_t) pos.scene].patterns[(size_t) couch.track()];
+        const auto fresh = couch.notesBeingRecorded(pos.scene);
+        // Up to four bars at once. A longer loop turns the page with the playhead.
+        const double now = pos.elapsed < 0 ? -1.0 : std::fmod(pos.elapsed, (double) p.steps);
+        constexpr int pageSteps = 4 * kStepsPerBar;
+        const int first = now < 0 ? 0 : (int) now / pageSteps * pageSteps;
+        const int shown = juce::jmin(pageSteps, p.steps - first);
+        const float unit = strip.getWidth() / (float) shown;
+        for (int at = 0; at < shown; at += kStepsPerBeat)
+        {
+            const bool bar = at % kStepsPerBar == 0;
+            const Area beat(strip.getX() + (float) at * unit, strip.getY(), unit * (float) juce::jmin(kStepsPerBeat, shown - at), strip.getHeight());
+            g.setColour(bar ? kCell : kPanel);
+            g.fillRoundedRectangle(beat.reduced(1.0f, 0.0f), 4.0f);
+            if (bar)
+                text(g, juce::String((first + at) / kStepsPerBar + 1), beat.reduced(5, 2).withHeight(14), 12, kDim);
+        }
+
+        // Pitches fill the height, but never fewer than an octave of them, so the first notes don't jump about.
+        int low = 127, high = 0;
+        const auto measure = [&](const std::vector<Note>& notes)
+        {
+            for (const auto& n : notes) { low = juce::jmin(low, n.pitch); high = juce::jmax(high, n.pitch); }
+        };
+        measure(p.notes);
+        measure(fresh);
+        if (couch.isDrums()) { low = kFirstDrumNote; high = kFirstDrumNote + kDrumRows - 1; }
+        else if (high - low < 12) { low = juce::jmax(0, (low + high) / 2 - 6); high = low + 12; }
+        const auto inside = strip.reduced(0, 4);
+        const float tall = juce::jmax(4.0f, inside.getHeight() / (float) (high - low + 1));
+        const auto place = [&](const Note& n)
+        {
+            const int from = juce::jmax(n.step, first), to = juce::jmin(n.step + n.length, first + shown);
+            const float y = inside.getY() + (inside.getHeight() - tall) * (float) (high - n.pitch) / (float) (high - low);
+            return Area(strip.getX() + (float) (from - first) * unit, y, juce::jmax(0.0f, (float) (to - from) * unit), tall).reduced(1.0f, 0.0f);
+        };
+        for (const auto& n : p.notes)
+            if (const auto box = place(n); box.getWidth() > 0)
+            {
+                const bool sounding = now >= n.step && now < n.step + n.length;
+                g.setColour(sounding ? kLeaf : colour.withAlpha(n.velocity > 70 ? 0.95f : 0.55f));
+                g.fillRoundedRectangle(sounding ? box.expanded(1.0f) : box, 2.0f);
+            }
+        for (const auto& n : fresh)
+            if (const auto box = place(n); box.getWidth() > 0)
+            {
+                g.setColour(kRecord.withAlpha(0.35f));
+                g.fillRoundedRectangle(box.expanded(4.0f), 5.0f);
+                g.setColour(kRecord.brighter(0.3f));
+                g.fillRoundedRectangle(box.expanded(1.0f), 2.0f);
+            }
+        if (p.notes.empty() && fresh.empty())
+            text(g, couch.isRecording() ? "Play a pad to add notes" : "Record, then play pads to fill this loop", strip, 16, kDim, juce::Justification::centred);
+        if (now >= 0)
+        {
+            g.setColour(couch.isRecording() ? kRecord : kText);
+            g.fillRect(strip.getX() + (float) (now - first) * unit - 1.0f, strip.getY() - 3, 2.5f, strip.getHeight() + 6);
         }
     }
 
@@ -2619,13 +2969,9 @@ namespace Kush
         g.setColour(kBack.withAlpha(0.8f));
         g.fillRect(0.0f, 92.0f, kWidth, 560.0f);
         const bool tabs = couch.showingTabs();
-        // Track and scene audio menus hang from a fixed top and grow with their rows, so
-        // switching a track's module (and its rows) never moves the menu.
-        const bool hanging = couch.trackMenu && !couch.slicing;
-        const float rows = (float) juce::jmin(12, (int) couch.menuItems().size());
-        const bool optionsTab = tabs && couch.menuTab == Couch::MenuTab::Options;
-        const float height = hanging ? juce::jmin(546.f, 66.f + 40.f * rows) : couch.noteMenu ? 312.f : couch.sceneMenu ? 272.f : optionsTab ? 518.f : tabs ? 440.f : 546.f;
-        const Area box { kWidth / 2 - 330, hanging ? 98.f : optionsTab ? 112.f : 371.f - height / 2, 660, height };
+        // Keep every option/context menu the exact same size and position so switching
+        // tabs, modules, or sub-pickers never jumps or resizes the panel.
+        const Area box { kWidth / 2 - 330, 98.f, 660.f, 546.f };
         if (intensity > 0.01f)
         {
             g.setColour(kLeaf.withAlpha(juce::jmin(0.22f, (0.10f + 0.08f * reactor.bass) * intensity)));
@@ -2753,7 +3099,7 @@ namespace Kush
                 g.fillRoundedRectangle(row, 10);
             }
             const auto ink = here ? kBack : kText;
-            const bool plain = couch.trackMenu;
+            const bool plain = couch.trackMenu || couch.library;
             if (adjustable)
             {
                 Icons::chevron(g, row.withWidth(44), false, ink, 2.5f);
@@ -2785,7 +3131,7 @@ namespace Kush
                     g.fillEllipse(dx, content.getCentreY() - 5.0f, 10.0f, 10.0f);
                 }
             }
-            text(g, items[(size_t) i].value, content.withTrimmedLeft(248), 22, here ? kBack : kDim, juce::Justification::centredRight, here);
+            text(g, items[(size_t) i].value, content.withTrimmedLeft(couch.library ? 360.f : 248.f), 22, here ? kBack : kDim, juce::Justification::centredRight, here);
         }
 
         // Visual side-by-side Goblin / Wizard mode picker inside the Options menu
@@ -2827,6 +3173,8 @@ namespace Kush
             write("0-night");
             view.routeButton(Button::Start, true);
             view.routeButton(Button::Start, false);
+            write("0-library");
+            tap(Button::A);
             juce::Random random(7);
             view.getSession().edit([&](Groove& g)
             {
@@ -2853,6 +3201,12 @@ namespace Kush
             write("2-steps-notes");
             view.getSession().edit([](Groove& g) { g.scenes[0].patterns[2].setSteps(128); });
             write("2-overview");
+            view.getSession().edit([](Groove& g) { g.scenes[0].patterns[2].add({ 38, 3, 37, 100 }); });
+            couch.toggleOverview();
+            tap(Button::Y);
+            write("2-all-bars");
+            couch.toggleOverview();
+            view.getSession().undo();
             view.getSession().undo();
             tap(Button::RT);
             for (int i = 0; i < 3; ++i)
@@ -2995,6 +3349,7 @@ namespace Kush
             };
             view.routeButton(Button::Start, true);
             view.routeButton(Button::Start, false);
+            tap(Button::A);
             view.getSession().setSound(5, *findSound("Anthem Lead"));
             tap(Button::Left);
             for (int i = 0; i < 5; ++i) tap(Button::Down);

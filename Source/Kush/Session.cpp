@@ -38,6 +38,23 @@ namespace Kush
         }
 
         float normalised(te::AutomatableParameter* p) { return p->valueRange.convertTo0to1(p->getCurrentValue()); }
+        /** Duck: dips a track under the drums. Shallow and quick, since the whole drum track keys it:
+            a deep one holds the track down all through the beat, and it leaps out when the drums stop. */
+        void setDuck(AudioEngine& engine, int track, CompressorEffect& comp, float amount)
+        {
+            if (track != 0 && comp.getKeySource() != engine.getAudioTrack(0))
+                comp.setKeySource(engine.getAudioTrack(0));
+            setControl(comp, "threshold", -18.0f);
+            setControl(comp, "ratio", 3.0f);
+            setControl(comp, "attack", 2.0f);
+            setControl(comp, "release", 100.0f);
+            setControl(comp, "keyFilter", 20.0f);
+            setControl(comp, "mix", amount);
+        }
+
+        constexpr float duckByDefault(int track) { return track == 3 || track == 6 ? 0.45f : 0.3f; }
+        const char* const kPumpPreset = "Sidechain Pump";
+
         void setNormalised(te::AutomatableParameter* p, float v)
         {
             p->setParameter(p->valueRange.convertFrom0to1(juce::jlimit(0.0f, 1.0f, v)), juce::sendNotification);
@@ -631,12 +648,58 @@ namespace Kush
         return { scene, 0, 0, 0 };
     }
 
+    void Session::previewBpm(double bpm)
+    {
+        bpm = juce::jlimit(60.0, 200.0, bpm);
+        if (std::abs(bpm - getBpm()) < 1.0e-6)
+            return;
+        engine.bpm = bpm;
+        for (int t = 0; t < kTracks; ++t)
+        {
+            if (auto* drums = dynamic_cast<DrumSampler*>(engine.getInstrument(t)))
+            {
+                const auto fk = drums->getFactoryKit();
+                if (DrumSampler::isBuiltInBreak(fk))
+                {
+                    const float tune = juce::jlimit(-12.f, 12.f, (float) (12.0 * std::log2(bpm / DrumSampler::nativeBreakBpm(fk))));
+                    for (auto& pad : drums->pads)
+                        pad.tune->setParameter(tune, juce::sendNotification);
+                }
+            }
+        }
+        engine.syncNow();
+        loopCurrent();
+    }
+
+    void Session::applySends(const std::array<float, kTracks>& reverb, const std::array<float, kTracks>& echo)
+    {
+        for (int t = 0; t < kTracks; ++t)
+        {
+            mixer(t).sendLevels[(size_t) kReverbBus] = juce::jlimit(0.0f, 1.0f, reverb[(size_t) t]);
+            mixer(t).sendLevels[(size_t) kEchoBus] = juce::jlimit(0.0f, 1.0f, echo[(size_t) t]);
+        }
+        engine.syncNow();
+    }
+
     void Session::setBpm(double bpm)
     {
         bpm = juce::jlimit(60.0, 200.0, bpm);
         if (std::abs(bpm - getBpm()) < 1.0e-6)
             return;
         engine.bpm = bpm;
+        for (int t = 0; t < kTracks; ++t)
+        {
+            if (auto* drums = dynamic_cast<DrumSampler*>(engine.getInstrument(t)))
+            {
+                const auto fk = drums->getFactoryKit();
+                if (DrumSampler::isBuiltInBreak(fk))
+                {
+                    const float tune = juce::jlimit(-12.f, 12.f, (float) (12.0 * std::log2(bpm / DrumSampler::nativeBreakBpm(fk))));
+                    for (auto& pad : drums->pads)
+                        pad.tune->setParameter(tune, juce::sendNotification);
+                }
+            }
+        }
         engine.syncNow();
         changed();
         render(true);
@@ -868,7 +931,9 @@ namespace Kush
         }
         if (auto* drums = dynamic_cast<DrumSampler*>(plugin))
         {
-            const auto kit = sound->acoustic ? DrumSampler::FactoryKit::acoustic : DrumSampler::FactoryKit::electronic;
+            const auto kit = sound->builtInBreak > 0
+                ? static_cast<DrumSampler::FactoryKit>((int) DrumSampler::FactoryKit::amenBreak + sound->builtInBreak - 1)
+                : sound->acoustic ? DrumSampler::FactoryKit::acoustic : DrumSampler::FactoryKit::electronic;
             if (sound->category == "Break slicer")
             {
                 const auto folder = exportsFolder().getChildFile("Slices").getChildFile(wanted.sound);
@@ -889,7 +954,19 @@ namespace Kush
             c.param->setParameter(c.value->getDefault(), juce::sendNotification);
         for (auto& [id, value] : sound->controls)
             setControl(*plugin, id, value);
-        if (sound->category == "Break slicer")
+        if (sound->builtInBreak > 0)
+        {
+            auto* drums = static_cast<DrumSampler*>(plugin);
+            const auto kit = static_cast<DrumSampler::FactoryKit>((int) DrumSampler::FactoryKit::amenBreak + sound->builtInBreak - 1);
+            const double nativeBpm = DrumSampler::nativeBreakBpm(kit);
+            const float tune = juce::jlimit(-12.f, 12.f, (float) (12.0 * std::log2(getBpm() / nativeBpm)));
+            for (auto& pad : drums->pads)
+            {
+                pad.tune->setParameter(tune, juce::sendNotification);
+                pad.choke->setParameter(1.f, juce::sendNotification);
+            }
+        }
+        else if (sound->category == "Break slicer")
         {
             auto* drums = static_cast<DrumSampler*>(plugin);
             const auto settings = exportsFolder().getChildFile("Slices").getChildFile(wanted.sound).getChildFile("playback.txt");
@@ -967,9 +1044,11 @@ namespace Kush
             add("Brightness", synth->cutoff);
             add("Bite", synth->resonance);
             // What the engine's depth and character controls do, by engine (PocketFM::Mode).
-            static const char* depthNames[] { "Punch", "FM Depth", "Fullness", "Wobble", "Detune", "Motion", "Octaves", "Ring" };
-            static const char* characterNames[] { "", "Algorithm", "Shimmer", "", "Width", "Sub", "Ensemble", "Pick" };
-            const int kind = juce::jlimit(0, 7, mode);
+            static const char* depthNames[] { "Punch", "FM Depth", "Fullness", "Wobble", "Detune", "Motion", "Octaves", "Ring",
+                                              "Siren Sweep", "Env Mod", "Growl", "Texture", "Formant" };
+            static const char* characterNames[] { "", "Algorithm", "Shimmer", "", "Width", "Sub", "Ensemble", "Pick",
+                                                  "Circuit", "Saw / Sq", "Topology", "Voicing", "Voice Type" };
+            const int kind = juce::jlimit(0, 12, mode);
             add(depthNames[kind], synth->envAmount);
             if (kind == PocketFM::FM)
             {
@@ -984,6 +1063,66 @@ namespace Kush
                     return juce::String("Brass / Synth");
                 };
                 add("Ratio", synth->fmRatio);
+            }
+            else if (kind == PocketFM::DubSiren)
+            {
+                add("Circuit", synth->character);
+                auto* ch = synth->character;
+                macros.back().text = [ch]
+                {
+                    const float c = ch->getCurrentValue();
+                    if (c < 0.25f) return juce::String("NJD Square");
+                    if (c < 0.50f) return juce::String("Lickshot Laser");
+                    if (c < 0.75f) return juce::String("Space Wailer");
+                    return juce::String("Sound Klaxon");
+                };
+                add("LFO Rate", synth->fmRatio);
+            }
+            else if (kind == PocketFM::Acid303)
+            {
+                add("Saw / Sq", synth->character);
+                add("Slide", synth->fmRatio);
+            }
+            else if (kind == PocketFM::ReeseHoover)
+            {
+                add("Topology", synth->character);
+                auto* ch = synth->character;
+                macros.back().text = [ch]
+                {
+                    const float c = ch->getCurrentValue();
+                    if (c < 0.25f) return juce::String("Neuro Reese");
+                    if (c < 0.50f) return juce::String("Mentasm Hoover");
+                    if (c < 0.75f) return juce::String("Rave Chord");
+                    return c >= 0.88f ? juce::String("Log Drum") : juce::String("808 Sub");
+                };
+            }
+            else if (kind == PocketFM::ChipLofi)
+            {
+                add("Voicing", synth->character);
+                auto* ch = synth->character;
+                macros.back().text = [ch]
+                {
+                    const float c = ch->getCurrentValue();
+                    if (c < 0.25f) return juce::String("NES Pulse Arp");
+                    if (c < 0.50f) return juce::String("Grime Eski");
+                    if (c < 0.75f) return juce::String("Lo-Fi Tape");
+                    return juce::String("Bubble Organ");
+                };
+                add("Rate / Speed", synth->fmRatio);
+            }
+            else if (kind == PocketFM::Vocal)
+            {
+                add("Voice Type", synth->character);
+                auto* ch = synth->character;
+                macros.back().text = [ch]
+                {
+                    const float c = ch->getCurrentValue();
+                    if (c < 0.25f) return juce::String("Vocal Chops");
+                    if (c < 0.50f) return juce::String("Dream Choir");
+                    if (c < 0.75f) return juce::String("Funk Talkbox");
+                    return juce::String("SAM Robot");
+                };
+                add("Throat / Rate", synth->fmRatio);
             }
             else if (kind >= PocketFM::SuperSaw)
                 add(characterNames[kind], synth->character);
@@ -1185,18 +1324,9 @@ namespace Kush
             setControl(fx, "mix", juce::jmin(1.0f, v * 2.0f));
         });
         if (track != 0)
-            amount("Duck", CompressorEffect::xmlTypeName, [this](EffectPlugin& fx, float v)
+            amount("Duck", CompressorEffect::xmlTypeName, [this, track](EffectPlugin& fx, float v)
             {
-                // The kick's track pushes this one down: the pump.
-                auto& comp = static_cast<CompressorEffect&>(fx);
-                if (comp.getKeySource() != engine.getAudioTrack(0))
-                    comp.setKeySource(engine.getAudioTrack(0));
-                setControl(fx, "threshold", -34.0f);
-                setControl(fx, "ratio", 8.0f);
-                setControl(fx, "attack", 1.0f);
-                setControl(fx, "release", 180.0f);
-                setControl(fx, "keyFilter", 20.0f);
-                setControl(fx, "mix", v);
+                setDuck(engine, track, static_cast<CompressorEffect&>(fx), v);
             });
 
         const auto send = [&](const char* name, int bus)
@@ -1379,15 +1509,7 @@ namespace Kush
             }
             else if (type == CompressorEffect::xmlTypeName)
             {
-                auto& comp = static_cast<CompressorEffect&>(fx);
-                if (track != 0 && comp.getKeySource() != engine.getAudioTrack(0))
-                    comp.setKeySource(engine.getAudioTrack(0));
-                setControl(fx, "threshold", -34.0f);
-                setControl(fx, "ratio", 8.0f);
-                setControl(fx, "attack", 1.0f);
-                setControl(fx, "release", 180.0f);
-                setControl(fx, "keyFilter", 20.0f);
-                setControl(fx, "mix", v);
+                setDuck(engine, track, static_cast<CompressorEffect&>(fx), v);
             }
             else if (id == "hachiChorus:phaser")
             {
@@ -1507,7 +1629,7 @@ namespace Kush
             if (choiceId == CompressorEffect::xmlTypeName)
             {
                 auto it = std::find_if(list.begin(), list.end(),
-                    [](const juce::ValueTree& t) { return t["name"].toString() == "Sidechain Pump"; });
+                    [](const juce::ValueTree& t) { return t["name"].toString() == kPumpPreset; });
                 if (it != list.end() && it != list.begin())
                     std::rotate(list.begin(), it, it + 1);
             }
@@ -1524,9 +1646,12 @@ namespace Kush
             fx.applyPreset(presets[(size_t) idx], {}, error);
             if (choiceId == CompressorEffect::xmlTypeName && track != 0)
             {
+                // The other presets have makeup gain to offset their own compression. Keyed from the
+                // drums, that gain would boost the track whenever the drums stop.
                 auto& comp = static_cast<CompressorEffect&>(fx);
-                if (comp.getKeySource() != engine.getAudioTrack(0))
-                    comp.setKeySource(engine.getAudioTrack(0));
+                auto* key = presets[(size_t) idx]["name"].toString() == kPumpPreset ? engine.getAudioTrack(0) : nullptr;
+                if (comp.getKeySource() != key)
+                    comp.setKeySource(key);
             }
             if (choiceId.contains(":"))
                 fx.state.setProperty("kushFxId", choiceId, nullptr);
@@ -1761,6 +1886,18 @@ namespace Kush
             setControl(*limiter, "ceiling", -1.0f);
     }
 
+    juce::File Session::libraryRoot() const
+    {
+        auto root = AppIdentity::songsRoot();
+        return profile == 0 ? root : root.getSiblingFile("Kush Profiles").getChildFile("Player " + juce::String(profile));
+    }
+
+    void Session::selectProfile(int id)
+    {
+        profile = id;
+        newSong();
+    }
+
     void Session::newSong()
     {
         wantsToPlay = false;
@@ -1779,12 +1916,12 @@ namespace Kush
         groove = starterGroove();
         do
             songName = Kush::songName(random);
-        while (AppIdentity::songsRoot().getChildFile(songName).exists());
+        while (libraryRoot().getChildFile(songName).exists());
         render(true);
         for (int t = 2; t < kTracks; ++t)
             for (auto& m : getMacros(t, 0))
                 if (m.name == "Duck")
-                    m.set(t == 3 || t == 6 ? 0.9f : 0.6f);
+                    m.set(duckByDefault(t));
         engine.syncNow();
         project.getEdit().getUndoManager().clearUndoHistory();
         touched = false;
@@ -1827,10 +1964,36 @@ namespace Kush
         songName = folder.getFileName();
         for (int t = 0; t < kTracks; ++t)   // the instruments come back with the Edit, tweaks and all
             appliedSounds[(size_t) t] = engine.getInstrument(t) != nullptr && groove.tracks[(size_t) t].module() != Module::Looper ? groove.tracks[(size_t) t].sound : juce::String();
+        softenOldDucks();
         render(true);
         touched = recovery || adopted;
         rememberSong();
         return true;
+    }
+
+    void Session::softenOldDucks()
+    {
+        // Songs used to start with every melodic track ducked 60-90 % at -34 dB and 8:1.
+        const auto is = [](te::AutomatableParameter* p, float v) { return std::abs(p->getCurrentValue() - v) < 0.01f; };
+        for (int t = 1; t < kTracks; ++t)
+            for (auto* p : userInserts(engine, t))
+                if (auto* comp = dynamic_cast<CompressorEffect*>(p))
+                {
+                    const auto preset = comp->state["kushPresetName"].toString();
+                    if (preset.isNotEmpty())
+                    {
+                        if (preset != kPumpPreset && comp->getKeySource() != nullptr)
+                            comp->setKeySource(nullptr);
+                    }
+                    else if (comp->state.hasProperty("kushAmount") && is(comp->threshold, -34.0f) && is(comp->ratio, 8.0f))
+                    {
+                        float v = comp->state["kushAmount"];
+                        if (std::abs(v - 2.0f * duckByDefault(t)) < 0.01f)
+                            v = duckByDefault(t);
+                        comp->state.setProperty("kushAmount", v, nullptr);
+                        setDuck(engine, t, *comp, v);
+                    }
+                }
     }
 
     void Session::rememberSong()
@@ -1845,11 +2008,11 @@ namespace Kush
     {
         const auto path = getSetting("KushLastSong", {});
         juce::File folder;
-        if (juce::File::isAbsolutePath(path))
+        if (juce::File::isAbsolutePath(path) && juce::File(path).getParentDirectory() == libraryRoot())
             folder = juce::File(path);
         else
         {
-            const auto songs = listSongs();
+            const auto songs = listSongs(libraryRoot());
             if (songs.empty()) return {};
             folder = songs.front();
         }
@@ -1874,7 +2037,7 @@ namespace Kush
         auditionScene(std::nullopt);
         engine.syncNow();
         storeGroove();
-        const bool saved = project.isUntitled() ? project.saveAs(AppIdentity::songsRoot().getChildFile(songName), error)
+        const bool saved = project.isUntitled() ? project.saveAs(libraryRoot().getChildFile(songName), error)
                                                 : project.save(error);
         if (saved)
         {
@@ -1884,10 +2047,11 @@ namespace Kush
         return saved;
     }
 
-    std::vector<juce::File> Session::listSongs()
+    std::vector<juce::File> Session::listSongs(juce::File root)
     {
         std::vector<juce::File> songs;
-        for (auto& folder : AppIdentity::songsRoot().findChildFiles(juce::File::findDirectories | juce::File::ignoreHiddenFiles, false))
+        if (root == juce::File()) root = AppIdentity::songsRoot();
+        for (auto& folder : root.findChildFiles(juce::File::findDirectories | juce::File::ignoreHiddenFiles, false))
             if (folder.getChildFile(Project::kProjectFileName).existsAsFile())
                 songs.push_back(folder);
         std::sort(songs.begin(), songs.end(), [](const juce::File& a, const juce::File& b)

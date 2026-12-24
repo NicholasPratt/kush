@@ -16,6 +16,7 @@ namespace Kush
     inline constexpr int kTracks = 8, kScenes = 8;
     inline constexpr int kStepsPerBar = 16, kStepsPerBeat = 4, kMaxSteps = 64 * kStepsPerBar;
     inline constexpr int kDrumRows = 16, kFirstDrumNote = 48;   // the Drum Sampler's pads
+    inline constexpr int kMaxPartOctave = 4;   // how far a part can be moved up or down
     inline constexpr int kGhost = 45, kNormal = 95, kAccent = 127;
 
     struct Note

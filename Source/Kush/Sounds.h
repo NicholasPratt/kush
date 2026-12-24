@@ -11,6 +11,7 @@ namespace Kush
         juce::String category, name, instrument;             // instrument: the engine's plugin type
         std::vector<std::pair<juce::String, float>> controls; // the ones that differ from the defaults
         bool drums = false, acoustic = false;                 // acoustic: which factory kit
+        int builtInBreak = 0;                                 // 1..6: built-in 16-slice vintage breakbeat in DrumSampler
     };
 
     /** Every sound, techno ones first. Names are unique: songs refer to them by name. */

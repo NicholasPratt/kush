@@ -66,7 +66,9 @@ namespace Kush
         void paintLibrary(juce::Graphics&, Area);
         void paintScenes(juce::Graphics&, Area);
         void paintSteps(juce::Graphics&, Area);
+        void paintOverview(juce::Graphics&, Area, const Pattern&, juce::Colour);
         void paintJam(juce::Graphics&, Area);
+        void paintJamNotes(juce::Graphics&, Area strip, juce::Colour);
         void paintSound(juce::Graphics&, Area);
         void paintMix(juce::Graphics&, Area);
         void paintAuto(juce::Graphics&, Area);
